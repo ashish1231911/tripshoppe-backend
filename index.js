@@ -13,15 +13,15 @@ const {client,initExchangeRates} = require("./helpers/redis.helper")
 
 const app = express();
 
-client
- .connect()
- .then(()=> {
-  console.log("Redis client connected");
-  initExchangeRates();
+// client
+//  .connect()
+//  .then(()=> {
+//   console.log("Redis client connected");
+//   initExchangeRates();
 
- }).catch((err)=>{
-  console.error("Failed to connect to Redis:", err)
- })
+//  }).catch((err)=>{
+//   console.error("Failed to connect to Redis:", err)
+//  })
 
 // Middlewares
 app.use(cors({
