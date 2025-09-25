@@ -1,13 +1,13 @@
 const bcrypt = require("bcrypt");
 const Joi = require("joi");
 const moment = require("moment");
-const User = require("../models/users");
-const  OtpRequest = require("../models/otpRequest"); // Add this import
-const { encryptArray } = require("../helpers/encoder.helper");
-const { errorHandler } = require("../utils/error"); // Add this import
+const User = require("../../models/users");
+const  OtpRequest = require("../../models/otpRequest"); // Add this import
+const { encryptArray } = require("../../helpers/encoder.helper");
+const { errorHandler } = require("../../utils/error"); // Add this import
 const jwt = require("jsonwebtoken");
-const mailService = require("../services/email/mail.service");
-const { sendOTPEmail, sendOtpGmail } = require("./email/providers/nodemailer.provider");
+const mailService = require("../email/mail.service");
+const { sendOTPEmail, sendOtpGmail } = require("../email/providers/nodemailer.provider");
 
 class AuthService {
 

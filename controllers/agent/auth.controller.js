@@ -1,4 +1,4 @@
-const AuthService = require("../../services/Auth.service");
+const AuthService = require("../../services/agent/Auth.service");
 const bcryptjs  = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const User = require("../../models/users");
@@ -65,19 +65,32 @@ const login = async (req, res) => {
 
 
     // Send OTP for login verification
-    await AuthService.forgotPasswordSendOTP(value.email);
 
+
+    if(user.user_email_verified !== 1) {
+      await AuthService.forgotPasswordSendOTP(value.email);
+    }
+
+    
     const payload = {
       id: user.user_id,
       email: user.user_email,
       role: user.user_role,
     };
 
-    const authtoken = jwt.sign(payload, process.env.JWT_SECRET);
+    const authtoken = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '7d' });
 
     const { user_password, ...userWithoutPassword } = user.dataValues || user;
 
-    res.cookie("access_token", authtoken, { httpOnly: true })
+    const cookieOptions = {
+      httpOnly:true,
+      secure:process.env.NODE_ENV === 'production',
+      sameSite:'strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000, 
+      path:"/"
+    }
+
+    res.cookie("access_token", authtoken, cookieOptions)
        .status(200)
        .json({
         status: true,
@@ -395,16 +408,14 @@ const verifyOTP = async (req, res) => {
     }
 
 
-    
-
-
-    
-
 
      let response =  await AuthService.verifyForgotPasswordOtp(
       value.email,
       value.otp
     );
+
+
+
 
     res.status(200).json({
       status: true,
@@ -412,9 +423,7 @@ const verifyOTP = async (req, res) => {
     });
 
 
-    user.user_email_verified = 1;
-    await user.save();
-
+   
    
   } catch (error) {
     console.error("Error in verifyOTP:", error);
@@ -425,6 +434,66 @@ const verifyOTP = async (req, res) => {
     });
   }
 };
+
+
+
+const verifyLoginOtp = async (req, res) =>{
+  try {
+     // Step 1: Validate input
+    const schema = Joi.object({
+      email: Joi.string().required(),
+      otp: Joi.string().required(),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+
+    if (error) {
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: error.details.map((el) => el.message),
+      });
+    }
+
+    
+    const user = await User.findOne({
+      where: { user_email: value.email },
+    });
+
+    if (!user) {
+      return res.status(404).json({
+        status: false,
+        message: "User not found",
+        errorCode: "USER_NOT_FOUND",
+      });
+    }
+
+
+     let response =  await AuthService.verifyForgotPasswordOtp(
+      value.email,
+      value.otp
+    );
+
+   
+
+    user.user_email_verified = 1;
+    await user.save();
+
+    return res.status(200).json({
+      status: true,
+      message:response.message
+    });
+
+    
+  } catch (error) {
+    console.error("Error in verifyLoginOtp:", error);
+    return res.status(500).json({
+      status: false,
+      message: "Internal Server Error",
+      errorCode: "INTERNAL_SERVER_ERROR",
+    });
+  }
+}
 
 
 
@@ -550,14 +619,52 @@ const resetPassword = async(req, res) => {
   }
 }
 
+
+const getUserprofile = async (req, res, next) => {
+  try {
+    
+    const user = req.user;
+    
+    res.status(200).json({
+      status: true,
+      message: "User profile retrieved successfully",
+      user: user
+    });
+  } catch (error) {
+    console.error('Get user profile error:', error);
+    res.status(500).json({
+      status: false,
+      message: "Internal Server Error",
+      errorCode: "INTERNAL_SERVER_ERROR"
+    });
+  }
+};
+
+  
+
+
+  
+
+
 const signOut =(req, res, next) => {
         try {
-            res.clearCookie('access_token');
+             res.clearCookie("access_token", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/'
+    });
             res.status(200).json({
                 message: 'User has been logged out successfully!'
             });
         } catch (error) {
-            next(error);
+           console.error('Logout error:', error);
+    
+    res.status(500).json({
+      status: false,
+      message: "Internal Server Error",
+      errorCode: "INTERNAL_SERVER_ERROR"
+    });
         }
     }
 
@@ -568,8 +675,10 @@ module.exports = {
     login,
     resendOTP,
     verifyOTP,
+    verifyLoginOtp,
     forgotPasswordSendOTP,
     verifyPasswordOTP,
     resetPassword,
+    getUserprofile,
     signOut
 };

@@ -8,9 +8,20 @@ require("dotenv").config({ path: "./.env" });
 
 
 const { sequelize } = require("./models/index");
-const authRoutes = require("./routes/auth.routes");
+const agentRouter  = require("./routes/agent/index");
+const {client,initExchangeRates} = require("./helpers/redis.helper")
 
 const app = express();
+
+client
+ .connect()
+ .then(()=> {
+  console.log("Redis client connected");
+  initExchangeRates();
+
+ }).catch((err)=>{
+  console.error("Failed to connect to Redis:", err)
+ })
 
 // Middlewares
 app.use(cors({
@@ -37,7 +48,7 @@ app.get("/", (req, res) => {
   res.send("API is running...");
 });
 
-app.use("/auth", authRoutes);
+app.use("/agent",agentRouter );
 
 // Catch 404 and forward to error handler
 app.use((req, res, next) => {

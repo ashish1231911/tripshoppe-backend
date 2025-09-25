@@ -1,0 +1,330 @@
+const axios = require("axios");
+const Booking = require("../../../models/booking");
+const EsimBooking = require("../../../models/EsimBooking");
+const { encryptString } = require("../../../helpers/encoder.helper");
+
+const getPopularDestinations = async (req, res, next) => {
+  try {
+    const { limit } = req.query;
+    const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/popular-destinations?limit=${limit || 5}`;
+
+    console.log("Using API Key:", process.env.LEAMIGO_API_KEY);
+
+     const config = {
+    headers:{
+     "x-api-key": process.env.LEAMIGO_API_KEY,
+        "Content-Type": "application/json"
+  }
+}
+
+    const response = await axios.get(LEAMIGO_ENDPOINT, config);
+
+     const destinations = response.data?.data || [];
+
+    return res.status(200).json({
+      status: true,
+      message: "Popular destinations fetched successfully",
+      data: destinations,
+    });
+  } catch (error) {
+    console.error("Error fetching popular destinations:", error.response?.data || error.message);
+    return res.status(500).json({
+      status: false,
+      message: "Failed to fetch popular destinations",
+      error: error.response?.data || error.message,
+    });
+  }
+};
+
+const getRegionsWithStartingPrice = async(req, res, next) => {
+    try {
+
+        const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/regions`;
+
+          const config = {
+    headers:{
+     "x-api-key": process.env.LEAMIGO_API_KEY,
+        "Content-Type": "application/json"
+  }
+}
+
+       const response = await axios.get(LEAMIGO_ENDPOINT, config);
+
+       const  data = response.data.data
+
+
+        return res.status(200).json({
+      status: true,
+      message: "Popular destinations fetched successfully",
+      data: data,
+    });
+
+
+
+        
+    } catch (error) {
+
+        console.error("Error fetching popular destinations:", error.response?.data || error.message);
+    return res.status(500).json({
+      status: false,
+      message: "Failed to fetch popular destinations",
+      error: error.response?.data || error.message,
+    });
+        
+    }
+}
+
+
+
+const getPlansforCountry = async (req, res, next) => {
+
+    try {
+         const {type, code} = req.params;
+
+    const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/plans/${type}/${code}`;
+;
+
+const config = {
+    headers:{
+     "x-api-key": process.env.LEAMIGO_API_KEY,
+        "Content-Type": "application/json"
+  }
+}
+
+const response = await axios.get(
+    LEAMIGO_ENDPOINT,
+    config
+)
+
+ const data = response.data.data
+
+return res.status(200).json({
+    status:true,
+    message:"esim data",
+    data:data
+})
+
+        
+    } catch (error) {
+        next(error);
+    }
+   
+
+}
+
+const searchEsim = async (req,res, next) => {
+
+    try {
+
+        const {query } = req.query;
+
+        const LEAMIGO_ENDPOINT =`https://staging.leamigo.com/agent/panel/esim/search?query=${query}`
+
+
+        const config = {
+    headers:{
+     "x-api-key": process.env.LEAMIGO_API_KEY,
+        "Content-Type": "application/json"
+  }
+}
+        const response = await axios.get(
+    LEAMIGO_ENDPOINT,
+    config
+)
+
+
+  return res.status(200).json({
+    status:true,
+    message:"esim searched sucessfully",
+    data: response.data.data
+  })
+
+
+
+        
+    } catch (error) {
+        console.error("searchEsim error:", error.response?.data || error.message);
+    return res.status(error.response?.status || 500).json({
+      status: false,
+      message: error.response?.data?.message || "Failed to search eSIM",
+    });
+    }
+
+}
+
+
+const bookingCheckout = async (req, res, next) => {
+    try {
+
+        const {planId} = req.query;
+
+        const LEAMIGO_ENDPOINT =`https://staging.leamigo.com/agent/panel/esim/booking-checkout?planId=${planId}`
+        const config = {
+    headers:{
+     "x-api-key": process.env.LEAMIGO_API_KEY,
+        "Content-Type": "application/json"
+  }
+}
+
+        const response = await axios.get(LEAMIGO_ENDPOINT,config )
+
+        const data = response.data.data
+
+
+        return res.status(200).json({
+            status:true,
+            message:"bookingCheckout sucessfully",
+            data: data
+        })
+
+
+        
+    } catch (error) {
+
+         console.error("bookingCheckout error:", error.response?.data || error.message);
+    return res.status(error.response?.status || 500).json({
+      status: false,
+      message: error.response?.data?.message || "Failed to checkout booking",
+    });
+        
+    }
+}
+
+
+const createBooking = async (req, res,next) => {
+    try {
+        
+        const {guest_name, email, phone, plan_id,agent_reference_id, coupon} = req.body;
+
+        const LEAMIGO_ENDPOINT =`https://staging.leamigo.com/agent/panel/esim/create-booking`;
+        const config = {
+       headers:{
+     "x-api-key": process.env.LEAMIGO_API_KEY,
+        "Content-Type": "application/json"
+  }
+}
+ const response = await axios.post(LEAMIGO_ENDPOINT,
+    {guest_name, email, phone, plan_id,agent_reference_id, coupon},
+    config
+  )
+
+  const encodedUrl = response.data.data.encodedURL;
+  const bookingids = response.data.data.bookingId;
+  console.log(encodedUrl)
+
+  const LEAMIGO_ENDPOINT1 =`https://staging.leamigo.com/agent/panel/esim/booking-checkout?planId=${plan_id}`
+       
+
+        const response1 = await axios.get(LEAMIGO_ENDPOINT1,config )
+
+        const data = response1.data.data
+
+        const code = data.location_name.slice(0, 3).toUpperCase();
+        const type =data.type
+        
+
+
+  const LEAMIGO_ENDPOINT2 = `https://staging.leamigo.com/agent/panel/esim/plans/${type}/${code}`;     
+   
+  const response2 = await axios.get(LEAMIGO_ENDPOINT2, config);
+
+  const conData = response2.data.data;
+
+
+  const matchingPlan = conData.plans.find(plan => plan.plan_product_id === plan_id)
+
+    if (!matchingPlan) {
+            return res.status(400).json({
+                status: false,
+                message: `Plan with product_id ${targetProductId} not found`,
+            });
+        }
+  
+        
+
+
+  let booking = await Booking.create({
+    bo_user_id: req.user.id,
+    bo_booking_id:"LMG-" + req.user.id + "-" + plan_id,
+    bo_quotation_id: plan_id,
+    bo_child_id: 0,
+    bo_vehicle_id: 0,
+    bo_type: "esim",
+    bo_journey_type: "esim",
+    bo_city: "",
+    bo_duration: 0,
+    bo_location_type: "",
+    bo_booked_by: "agent",
+     bo_guest_name: guest_name,
+    bo_guest_email: email,
+    bo_guest_phone: phone,
+      bo_passenger_count: 1,
+            bo_adults: 1,
+            bo_child: 0,
+           
+            cancellation_policy_id: 0,
+            bo_currency: req.user.currency,
+             bo_booking_date: new Date(),
+            bo_booking_time: new Date(),
+                bo_coupon_code: coupon,
+            bo_commission_amt: 0,
+            bo_parent_agent_commission_amt: 0,
+            bo_payment_status: 0,
+            bo_from:data.plan_name,
+            bo_fare:data.plan_price,
+             bo_destination:
+                "",
+            bo_partner_ref_id: agent_reference_id || null,
+  })
+
+   await booking.save();
+
+
+   let esimBooking = await EsimBooking.create({
+    bo_id: booking.bo_id,
+    plan_id:matchingPlan.plan_id,
+    product_name:data.plan_name,
+    data_allowed:matchingPlan.plan_data_allowed,
+    supported_sim_type:  "all",
+    
+   })
+
+   await esimBooking.save();
+
+
+
+
+  return res.status(200).json({
+    status:true,
+    message:"Booking created sucessfully",
+    data: {
+      encodedURL:encodedUrl,
+      bookingId:bookingids
+    }
+  })
+
+       
+
+    } catch (error) {
+
+        console.error("createBooking error:", error.response?.data || error.message);
+    return res.status(error.response?.status || 500).json({
+      status: false,
+      message: error.response?.data?.message || "Failed to create booking",
+    });
+        
+    }
+}
+
+
+
+
+module.exports = {
+    getPopularDestinations,
+    getRegionsWithStartingPrice,
+    getPlansforCountry, 
+    bookingCheckout,
+    searchEsim,
+    createBooking,
+
+}

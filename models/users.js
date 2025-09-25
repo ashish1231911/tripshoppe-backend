@@ -47,6 +47,11 @@ const User = sequelize.define(
       type: DataTypes.INTEGER,
       allowNull: true,
     },
+      currency: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      defaultValue: "INR", // 👈 matches your migration
+    },
     created_at: {
       type: DataTypes.DATE,
       allowNull: false,
