@@ -58,7 +58,7 @@ class PaymentService {
     orderId,     // 2
     amount,      // 3 - Original Amount
     currency,    // 4
-    productInfo = "",       // 5
+    productInfo = {},       // 5
     customerDetails = {},   // 6
     successUrl = null,      // 7
     failureUrl = null,      // 8
@@ -94,20 +94,22 @@ class PaymentService {
         //   break;
 
         case "razorpay":
+
+        const razorpayProductInfo = {
+          ...productInfo,
+          fee_info:{
+            original_amount: amount,
+            fee_amount:feeAmount,
+            totat_amount_charged:totalAmount,
+            fee_description:feeDescription,
+            service_type:serviceType
+          }
+        }
              paymentResult = await RazorpayProvider.createPayment(
       orderId,
       totalAmount, // Include fee in final amount
       currency,
-      {
-        ...productInfo,
-        fee_info: {
-          original_amount: amount,
-          fee_amount: feeAmount,
-          total_amount_charged: totalAmount,
-          fee_description: feeDescription,
-          service_type: serviceType
-        }
-      }
+      razorpayProductInfo
     );
     break; 
 
@@ -156,52 +158,87 @@ class PaymentService {
     }
   }
 
-  static async refetchPaymentSession(gatewayName, intent_id) {
+  static async refetchPaymentSession(gatewayName, paymentId) {
     // Validate Gateway
     if (!gatewaysConfig[gatewayName] || !gatewaysConfig[gatewayName].enabled) {
       throw new Error(`Payment gateway '${gatewayName}' is not enabled or not configured for refetch.`);
     }
 
-    switch (gatewayName) {
-      case "stripe":
-        // Assuming StripeProvider has a method to get session details
-        if (gatewaysConfig.stripe.enabled) {
-          return await StripeProvider.getPaymentSession(intent_id);
-        }
-        break;
-      case "phonepe":
-        // PhonePe might use a different method or require orderId
-        // Check PhonePeProvider implementation
-        console.warn("Refetch for PhonePe might need orderId, not just intent_id. Check implementation.");
-        // return await PhonePeProvider.getStatusOrSession(orderId_or_transaction_id);
-        // Placeholder - adjust based on PhonePeProvider
-        throw new Error("Refetch for PhonePe needs implementation check.");
-      // break;
-      case "payu":
-        // PayU might use a different method or require orderId
-        // Check PayUProvider implementation
-        console.warn("Refetch for PayU might need orderId, not just intent_id. Check implementation.");
-        // return await PayUProvider.getStatusOrSession(orderId_or_transaction_id);
-        // Placeholder - adjust based on PayUProvider
-        throw new Error("Refetch for PayU needs implementation check.");
-      // break;
+    try {
+      switch (gatewayName) {
+      // case "stripe":
+      //   // Assuming StripeProvider has a method to get session details
+      //   if (gatewaysConfig.stripe.enabled) {
+      //     return await StripeProvider.getPaymentSession(intent_id);
+      //   }
+      //   break;
+      // case "phonepe":
+      //   // PhonePe might use a different method or require orderId
+      //   // Check PhonePeProvider implementation
+      //   console.warn("Refetch for PhonePe might need orderId, not just intent_id. Check implementation.");
+      //   // return await PhonePeProvider.getStatusOrSession(orderId_or_transaction_id);
+      //   // Placeholder - adjust based on PhonePeProvider
+      //   throw new Error("Refetch for PhonePe needs implementation check.");
+      // // break;
+      // case "payu":
+      //   // PayU might use a different method or require orderId
+      //   // Check PayUProvider implementation
+      //   console.warn("Refetch for PayU might need orderId, not just intent_id. Check implementation.");
+      //   // return await PayUProvider.getStatusOrSession(orderId_or_transaction_id);
+      //   // Placeholder - adjust based on PayUProvider
+      //   throw new Error("Refetch for PayU needs implementation check.");
+      // // break;
+      case "razorpay":
+        return await RazorpayProvider.getPaymentSession(paymentId);
       default:
         throw new Error(`Invalid or unsupported payment gateway for refetch: ${gatewayName}`);
     }
+      
+    } catch (error) {
+       console.error(`Error refetching payment session for ${gatewayName}:`, error);
+      throw error;
+    }
+    
   }
 
-  static async verifyPayment(gateway, orderId) {
-    switch (gateway) {
+  static async verifyPayment(gateway, verificationData) {
+
+    try {
+       switch (gateway) {
     //   case "stripe":
     //     return StripeProvider.verifyPayment(orderId);
       case "razorpay":
-        return RazorpayProvider.verifyPayment(orderId)  
+        return RazorpayProvider.verifyPayment(verificationData)  
     //   case "phonepe":
     //     return PhonePeProvider.verifyPayment(orderId);
     //   case "payu":
     //     return PayUProvider.verifyPayment(orderId);
       default:
         throw new Error("Invalid payment gateway");
+    }
+    } catch (error) {
+      console.error(`Error verifying payment for ${gateway}:`, error);
+      throw error;
+    }
+   
+  }
+
+  static async refundPayment(gateway, paymentId, amount = null) {
+    if (!gatewaysConfig[gateway] || !gatewaysConfig[gateway].enabled) {
+      throw new Error(`Payment gateway '${gateway}' is not enabled or not configured for refunds.`);
+    }
+
+    try {
+      switch (gateway) {
+        case "razorpay":
+          return await RazorpayProvider.refundPayment(paymentId, amount);
+          
+        default:
+          throw new Error(`Refunds not supported for gateway: ${gateway}`);
+      }
+    } catch (error) {
+      console.error(`Error processing refund for ${gateway}:`, error);
+      throw error;
     }
   }
 

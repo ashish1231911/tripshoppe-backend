@@ -8,6 +8,7 @@ const { encryptString, decryptString } = require("../../../helpers/encoder.helpe
 const Booking = require("../../../models/booking");
 const PaymentService = require("../../../services/payments/payment.service");
 
+
 const fetchPopularAirports = async (req, res, next) => {
     try {
         const LEAMIGO_ENDPOINT = "https://staging.leamigo.com/agent/panel/booking/fetch-popular-airports";
@@ -155,7 +156,7 @@ const createBooking = async (req, res, next) => {
         const userId = req.user?.id; // fallback check
         console.log("Booking triggered by userId:", userId);
 
-        const quote = await axios.get(`https://staging.leamigo.com/agent//booking/get-quote/${quotation_id}/${quotation_child_id}`, config)
+        const quote = await axios.get(`https://staging.leamigo.com/agent/booking/get-quote/${quotation_id}/${quotation_child_id}`, config)
 
         const quoteData = quote.data.data
 
@@ -191,14 +192,16 @@ const createBooking = async (req, res, next) => {
         await booking.save();
 
         const data = response.data.data
+
         console.log(data)
+        
         
         return res.status(201).json({
             status: true,
             message: "Booking created ",
             data: {
                 encodedURL: data.encodedURL,
-                bookingId: booking.bo_booking_id
+                
             }
         })
     } catch (error) {
@@ -217,167 +220,120 @@ const createBooking = async (req, res, next) => {
 const PaymentCheckout = async (req, res, next) => {
     try {
         // validate data
-        const schema = Joi.object({
-            encodedURL: Joi.string().required(),
-        });
-
-        const { error, value } = schema.validate(req.body, {
-            abortEarly: false,
-        });
-        
-        if (error) {
-            const errors = error.details.map((el) => el.message);
-            return res.status(422).json({
-                status: false,
-                message: "validation error",
-                data: errors,
-            });
+        const { encodedURL } = req.body;  
+        const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/booking/payment-checkout`;
+       
+        const config = {
+            headers: {
+                "x-api-key": process.env.LEAMIGO_API_KEY,
+                "Content-Type": "application/json"
+            }
         }
-
-        // decode url
-        let booking_ids = await decryptString(value.encodedURL);
-        try {
-            booking_ids = JSON.parse(booking_ids);
-        } catch {
-            booking_ids = [booking_ids];
-        }
-
-        const Bookings = await Booking.findAll({
-            where: {
-                bo_id: { [Op.in]: booking_ids },
-                bo_payment_status: 0,
-                bo_user_id: req.user.id,
-            },
-        });
-
-        if (!Bookings || Bookings.length === 0) {
-            return res.status(200).json({
-                status: false,
-                message: "No Booking Found!",
-            });
-        }
-
+        const response = await axios.post(
+            LEAMIGO_ENDPOINT,
+            { encodedURL },
+            config
+        )
+        const data = response.data.data
+         
+        let booking = data.booking
+        let apiCoupon = data.coupon || { couponApplied: false }
+       
         // calculate total fare
         let priceSum = 0;
         let tickets = [];
-
-
-        
+       
         let discountAmount = 0;
         let coupons = { couponApplied: false };
-
-        for (const booking of Bookings) {
-            
-          priceSum += +booking.bo_fare;
-          var bookingCurrency = booking.bo_currency
-
-          tickets.push({
-            booking_id:booking.bo_booking_id,
-            booking_type:booking.bo_type,
-            journey_type:booking.bo_journey_type,
-            from:booking.bo_from,
-            to:booking.bo_destination,
-            passengers:booking.bo_passenger_count,
-            booking_date: booking.bo_booking_date,
-        booking_time: booking.bo_booking_time,
-        full_amount: booking.bo_full_amount,
-        currency: bookingCurrency
-          })
-
-            if (booking.bo_coupon_code) {
-                discountAmount += booking.bo_discount_amount;
-            }
-        }
-
-        if (discountAmount > 0) {
+     
+        // Use the fare from the root level of the API response
+        priceSum += +data.fare;
+        var bookingCurrency = booking.currency
+       
+        tickets.push({
+            booking_id: booking.booking_id,
+            booking_type: booking.booking_type,
+            journey_type: booking.journey_type,
+            from: booking.from,
+            to: booking.to,
+            passengers: booking.passengers,
+            booking_date: booking.booking_date,
+            booking_time: booking.booking_time,
+            full_amount: booking.full_amount,
+            currency: bookingCurrency
+        })
+       
+        // Check if coupon is applied from the API response
+        if (apiCoupon.couponApplied) {
+            // If there's discount amount in the coupon object or calculate it
+            discountAmount = apiCoupon.discountAmount || 0;
             coupons = {
                 couponApplied: true,
-                code: Bookings[0].bo_coupon_code,
+                code: apiCoupon.code || 'N/A',
                 discountAmount,
             };
         }
-
-        const booking_currency = Bookings[0].bo_currency;
+       
+        // Use the correct booking reference
+        const booking_currency = booking.currency;
+       
         let payment_details = {};
-        let allowedGateways = [];
-
-        // --- Razorpay only ---
-        const existing_details = Bookings[0].bo_payment_details;
-        let intent_id = existing_details?.razorpay?.paymentIntent;
-        let clientSecret = null;
-
-        if (!intent_id) {
-            const paymentIntent = await PaymentService.processPayment(
-                "razorpay",
-                value.encodedURL,
-                priceSum,
-                booking_currency
-            );
-
-            payment_details = {
-                razorpay: {
-                    paymentIntent: paymentIntent.id,
-                    amount: priceSum,
-                    currency: booking_currency,
-                },
-            };
-        } else {
-            // refetch if needed
-            const paymentIntentResponse = await PaymentService.refetchPaymentSession(
-                "razorpay",
-                intent_id
-            );
-            if (paymentIntentResponse.status) {
-                clientSecret = paymentIntentResponse.payment.client_secret || null;
-            } else {
-                const paymentIntent = await PaymentService.processPayment(
+        const activeGateways = ["razorpay"]; // Fixed typo
+   
+       
+        if(activeGateways.includes("razorpay")){  
+            try {
+                // Create a short receipt ID (max 40 characters)
+                const shortReceipt = booking.booking_id 
+                    ? `OPE_${booking.booking_id}`.substring(0, 40)
+                    : `OPE_${Date.now()}`.substring(0, 40);
+                
+                const paymentResult = await PaymentService.processPayment(
                     "razorpay",
-                    value.encodedURL,
+                    shortReceipt, // Use short receipt instead of encodedURL
                     priceSum,
                     booking_currency,
-                    { booking_ids, agent_id: req.user.id }
                 );
-                intent_id = paymentIntent.id;
-            }
-            payment_details = {
-                razorpay: {
-                    paymentIntent: intent_id,
-                    amount: priceSum,
-                    currency: booking_currency,
-                    client_secret: clientSecret,
-                },
-            };
+                
+                console.log("Payment result", paymentResult)
+                payment_details = {
+                    razorpay: {
+                        order_id: paymentResult.id,
+                        amount: paymentResult.amount, // Use amount from payment result
+                        currency: paymentResult.currency || booking_currency,
+                    },
+                };
+               
+            } catch (paymentError) {
+                console.error("Error creating Razorpay payment:", paymentError);
+                return res.status(500).json({
+                    status: false,
+                    message: "Failed to create payment session",
+                    error: paymentError.message,
+                });
+            }  
         }
-
-        allowedGateways.push("razorpay");
-
-
+       
         console.log("ticket", tickets)
-
-
         // prepare response
         const res_data = {
-            encodedURL: value.encodedURL,
-            active_payment_gateways: allowedGateways,
+            booking: booking, // Add booking data back to response
+            encodedURL: encodedURL,
+            active_payment_gateways: activeGateways, // Fixed variable name
             fare: priceSum,
             currency: booking_currency,
             coupon: coupons,
             payment_details,
             type: "booking",
-        };
-
-        // save payment details in DB
-        await Booking.update(
-            { bo_payment_details: payment_details },
-            {
-                where: {
-                    bo_id: { [Op.in]: booking_ids },
-                    bo_payment_status: 0,
-                    bo_user_id: req.user.id,
-                },
+            tickets: tickets,
+            // Add customer details for Razorpay prefill
+            customer: {
+                name: booking.passenger_name || "Guest",
+                email: booking.passenger_email || "",
+                phone: booking.passenger_phone || ""
             }
-        );
-
+        };
+       
         return res.status(200).json({
             status: true,
             message: "Booking Created!",
@@ -396,6 +352,10 @@ const confirmPayment = async (req, res, next) => {
     // Validate request body
     const schema = Joi.object({
       encodedURL: Joi.string().required(),
+      // Add Razorpay verification fields
+      razorpay_order_id: Joi.string().required(),
+      razorpay_payment_id: Joi.string().required(),
+      razorpay_signature: Joi.string().required()
     });
 
     const { error, value } = schema.validate(req.body, { abortEarly: false });
@@ -409,67 +369,67 @@ const confirmPayment = async (req, res, next) => {
       });
     }
 
-    console.log("Encoded URL:", value.encodedURL);
+ 
 
-    // Decrypt encoded URL to get booking ID(s)
-    let bookingId = await decryptString(value.encodedURL);
+    // Fetch booking/payment session from Leamigo
+   
 
+    let paymentProcessed = false;
+    let paymentVerified = false;
+
+
+    
+
+    
     try {
-      bookingId = JSON.parse(bookingId);
-    } catch (err) {
-      bookingId = [bookingId]; // wrap in array if not JSON
-    }
+      const verificationData = {
+        orderId: value.razorpay_order_id,
+        paymentId: value.razorpay_payment_id,
+        signature: value.razorpay_signature
+      };
 
-    console.log("Booking IDs:", bookingId);
+      paymentVerified = await PaymentService.verifyPayment(
+        "razorpay",
+        verificationData
+      );
 
-    // Fetch booking data
-    const BookingData = await Booking.findAll({
-      where: {
-        bo_id: {
-          [Op.in]: bookingId,
-        },
-      },
-    });
+      if (!paymentVerified) {
+        return res.status(400).json({
+          status: false,
+          message: "Payment signature verification failed",
+        });
+      }
 
-    if (!BookingData || BookingData.length === 0) {
-      return res.status(404).json({
+      paymentProcessed = true;
+
+    } catch (verificationError) {
+      console.error("Razorpay payment verification error:", verificationError);
+      return res.status(500).json({
         status: false,
-        message: "Booking not found",
+        message: "Payment verification failed",
+        error: verificationError.message
       });
     }
 
-    const booking = BookingData[0];
-
-    console.log("Booking Gateway:", booking.bo_payment_gateway);
-
-    // Only Razorpay
-    if (booking.bo_payment_gateway !== "razorpay") {
+    if (!paymentProcessed) {
       return res.status(400).json({
         status: false,
-        message: "Unsupported payment gateway",
+        message: "Payment processing failed",
       });
     }
 
-    const paymentId = booking.bo_payment_details?.razorpay?.paymentId ?? null;
-
-    if (!paymentId) {
-      return res.status(400).json({
-        status: false,
-        message: "Payment details not found. Please try again!",
+    if (paymentVerified === "PAYMENT_SUCCESS" || paymentVerified === true) {
+      return res.status(200).json({
+        status: true,
+        message: "Payment confirmed successfully"
       });
-    }
-
-    // Verify Razorpay payment
-    const status = await PaymentService.verifyPayment("razorpay", paymentId);
-
-    if (status === "PAYMENT_SUCCESS") {
-      return res.status(200).json({ status: true });
     } else {
       return res.status(400).json({
         status: false,
         message: "Payment verification failed. Please try again!",
       });
     }
+
   } catch (err) {
     console.error("Error in confirmPayment:", err);
     return res.status(500).json({
@@ -478,6 +438,7 @@ const confirmPayment = async (req, res, next) => {
     });
   }
 };
+
 
 
 

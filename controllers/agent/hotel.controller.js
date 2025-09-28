@@ -1260,58 +1260,93 @@ const createPayment = async (req, res, next) => {
     console.log("total cost",preBookingObj.converted_price);
     let totalCost = preBookingObj.converted_price;
 
-    //create a stripe payment session
+    //create a razorpay payment session
     const activeGateways = [ "razorpay"];
-    // var wallet_data = {
-    //   amount: 0,
-    //   currency: "USD",
-    //   remaining_amount: 0,
-    // };
-
-    // if (activeGateways.includes("wallet")) {
-    //   var wallet_details = await Wallet.findOne({
-    //     where: {
-    //       wa_ag_id: req.user.id,
-    //     },
-    //   });
-
-    //   if (wallet_details) {
-    //     wallet_data.amount = wallet_details.wa_amount_balance;
-    //     wallet_data.currency = req.user.currency;
-    //     wallet_data.remaining_amount =
-    //       wallet_details.wa_amount_balance - totalCost;
-    //   }
-    // }
+  
 
     var payment_details = {};
 
     let payment_session_id = uuidv4();
+
+
     if (activeGateways.includes("razorpay")) {
       console.log("cost",totalCost)
-      var paymentIntent = await PaymentService.processPayment(
-        "razorpay",
-        payment_session_id,
-        Number(totalCost),
-        req.user.currency,
-        "",{},null,null,"hotel"
-      );
+      try {
+        const productInfo = {
+          booking_type: "hotel",
+          hotel_id: value.hotel_id,
+          room_id: value.room_id,
+          session_id: value.session_id,
+          guest_count: value.guests.length,
+          payment_session_id: payment_session_id
+        }
 
-      payment_details = {
-        stripe: {
-          paymentIntent: paymentIntent.id,
-          amount: totalCost,
-          currency: req.user.currency,
-          client_secret: paymentIntent.client_secret,
-        },
-      };
+        var paymentResult = await PaymentService.processPayment(
+          "razorpay",
+          payment_session_id,
+          Number(totalCost),
+        req.user.currency,
+         productInfo,
+        {},
+        null,
+        null,
+        "hotel"
+
+            
+        );
+
+           console.log("Payment result:", paymentResult);
+
+           payment_details = {
+            razorpay:{
+                order_id: paymentResult.id, // Razorpay order ID
+            amount: paymentResult.amount, // Amount in paise (includes fees)
+            amount_due: paymentResult.amount_due, // Amount due in paise
+            currency: paymentResult.currency,
+            receipt: paymentResult.receipt,
+            status: paymentResult.status,
+            // Fee information
+            original_amount: paymentResult.fee_info.original_amount,
+            fee_amount: paymentResult.fee_info.fee_amount,
+            total_amount_charged: paymentResult.fee_info.total_amount_charged,
+            fee_description: paymentResult.fee_info.fee_description,
+            
+            }
+           }
+        
+      }  catch (paymentError) {
+        console.error("Error creating Razorpay payment:", paymentError);
+        return res.status(500).json({
+          status: false,
+          message: "Failed to create payment session",
+          error: paymentError.message,
+        });
+      }
+      // var paymentIntent = await PaymentService.processPayment(
+      //   "razorpay",
+      //   payment_session_id,
+      //   Number(totalCost),
+      //   req.user.currency,
+      //   "",{},null,null,"hotel"
+      // );
+
+      // payment_details = {
+      //   razorpay: {
+      //     paymentIntent: paymentIntent.id,
+      //     amount: totalCost,
+      //     currency: req.user.currency,
+      //     client_secret: paymentIntent.client_secret,
+      //   },
+      // };
     }
 
     let payment_session_obj = {
       ...preBookingObj,
       ...value,
       payment_details,
-      // wallet_data,
       activeGateways,
+       payment_session_id: payment_session_id,
+      created_at: new Date().toISOString(),
     };
 
     await storageService.storePaymentSession(
@@ -1324,6 +1359,9 @@ const createPayment = async (req, res, next) => {
       message: "Booking payment session created successfully!",
       data: {
         payment_session_id: payment_session_id,
+         payment_details: payment_details,
+        total_cost: totalCost,
+        currency: req.user.currency,
       },
     });
   } catch (err) {
@@ -1401,47 +1439,76 @@ const getPaymentSession = async (req, res, next) => {
       let totalCost = booking.bo_fare;
 
       //create a stripe payment session
-      const activeGateways = ["wallet", "razorpay"];
-      var wallet_data = {
-        amount: 0,
-        currency: "USD",
-        remaining_amount: 0,
-      };
-
-      if (activeGateways.includes("wallet")) {
-        var wallet_details = await Wallet.findOne({
-          where: {
-            wa_ag_id: req.user.id,
-          },
-        });
-
-        if (wallet_details) {
-          wallet_data.amount = wallet_details.wa_amount_balance;
-          wallet_data.currency = booking.bo_currency;
-          wallet_data.remaining_amount =
-            wallet_details.wa_amount_balance - totalCost;
-        }
-      }
+      const activeGateways = [ "razorpay"];
+      
 
       var payment_details = {};
 
       let payment_session_id = uuidv4();
-      if (activeGateways.includes("razorpay")) {
-        var paymentIntent = await PaymentService.processPayment(
-          "razorpay",
-          payment_session_id,
-          totalCost,
-          booking.bo_currency
-        );
 
-        payment_details = {
-          razorpay: {
-            paymentIntent: paymentIntent.id,
-            amount: totalCost,
-            currency: booking.bo_currency,
-            client_secret: paymentIntent.client_secret,
-          },
-        };
+      if (activeGateways.includes("razorpay")) {
+
+        try {
+             const productInfo = {
+            booking_type: "hotel",
+            booking_id: booking.bo_id,
+            hotel_booking_id: booking.hotelBooking.hb_id,
+            hotel_name: booking.hotelBooking.hb_hotel_name,
+            payment_session_id: payment_session_id
+          };
+
+           var paymentResult = await PaymentService.processPayment(
+            "razorpay",
+            payment_session_id,
+            totalCost,
+            booking.bo_currency,
+            productInfo,
+            {}, // customer details
+            null, // success url
+            null, // failure url
+            "hotel" // service type
+          );
+          
+
+           payment_details = {
+            razorpay: {
+              order_id: paymentResult.id, // Razorpay order ID
+              amount: paymentResult.amount, // Amount in paise (includes fees)
+              amount_due: paymentResult.amount_due,
+              currency: paymentResult.currency,
+              receipt: paymentResult.receipt,
+              status: paymentResult.status,
+              // Fee information
+              original_amount: paymentResult.fee_info.original_amount,
+              fee_amount: paymentResult.fee_info.fee_amount,
+              total_amount_charged: paymentResult.fee_info.total_amount_charged,
+              fee_description: paymentResult.fee_info.fee_description,
+             
+            },
+          };
+        } catch (paymentError) {
+          console.error("Error creating Razorpay payment for direct booking:", paymentError);
+          return res.status(500).json({
+            status: false,
+            message: "Failed to create payment session",
+            error: paymentError.message,
+          });
+        }
+        // var paymentIntent = await PaymentService.processPayment(
+        //   "razorpay",
+        //   payment_session_id,
+        //   totalCost,
+        //   booking.bo_currency
+        // );
+
+        // payment_details = {
+        //   razorpay: {
+        //     paymentIntent: paymentIntent.id,
+        //     amount: totalCost,
+        //     currency: booking.bo_currency,
+        //     client_secret: paymentIntent.client_secret,
+        //   },
+        // };
       }
       let currencySymbol = getCurrencySymbol(booking.bo_currency);
 
@@ -1458,7 +1525,6 @@ const getPaymentSession = async (req, res, next) => {
         room: booking.hotelBooking.hb_room_details,
         guests: booking.hotelBooking.hb_guest_names,
         payment_details,
-        wallet_data,
         activeGateways,
       };
 
@@ -1466,6 +1532,8 @@ const getPaymentSession = async (req, res, next) => {
         value.payment_session_id,
         payment_session_obj
       );
+
+      console.log(payment_session_obj)
 
       return res.status(200).json({
         status: true,
@@ -1487,10 +1555,32 @@ const makePayment = async (req, res, next) => {
     // Input validation
     const schema = Joi.object({
       payment_session_id: Joi.string().required(),
-      payment_method: Joi.string().valid("razorpay", "wallet").required(),
+      payment_method: Joi.string().valid("razorpay").required(),
+      // Add Razorpay verification fields
+      razorpay_order_id: Joi.string().when('payment_method', {
+        is: 'razorpay',
+        then: Joi.required(),
+        otherwise: Joi.forbidden()
+      }),
+      razorpay_payment_id: Joi.string().when('payment_method', {
+        is: 'razorpay',
+        then: Joi.required(),
+        otherwise: Joi.forbidden()
+      }),
+      razorpay_signature: Joi.string().when('payment_method', {
+        is: 'razorpay',
+        then: Joi.required(),
+        otherwise: Joi.forbidden()
+      }),
     });
 
+
+  
+
     const { error, value } = schema.validate(req.body, { abortEarly: false });
+
+
+      console.log(value.razorpay_order_id, value.razorpay_payment_id, value.razorpay_signature)
 
     if (error) {
       const errors = error.details.map((el) => el.message);
@@ -1536,113 +1626,74 @@ const makePayment = async (req, res, next) => {
 
     // Process payment based on method
     let paymentProcessed = false;
-    let walletTransaction = null;
-    let walletData = null;
-    let originalWalletBalance = null;
 
-    if (value.payment_method === "wallet") {
-      // // Handle wallet payment with proper locking to prevent race conditions
-      // walletData = await Wallet.findOne({
-      //   where: {
-      //     wa_ag_id: req.user.id,
-      //   },
-      //   lock: t.LOCK.UPDATE,
-      //   transaction: t,
-      // });
-
-      // if (!walletData) {
-      //   await t.rollback();
-      //   return res.status(400).json({
-      //     status: false,
-      //     message: "Wallet not found",
-      //   });
-      // }
-
-      // // Store original balance for potential rollback
-      // originalWalletBalance = parseFloat(walletData.wa_amount_balance);
-
-      // // Check if sufficient balance exists
-      // if (originalWalletBalance < totalCost) {
-      //   await t.rollback();
-      //   return res.status(400).json({
-      //     status: false,
-      //     message: "Insufficient balance in wallet",
-      //   });
-      // }
-
-      // console.log("Wallet balance", originalWalletBalance, totalCost);
-
-      // // Calculate new balance with proper precision handling
-      // let leftBalance = parseFloat(
-      //   (originalWalletBalance - totalCost).toFixed(2)
-      // );
-      // console.log("Left balance", leftBalance);
-      // console.log("Setting Balance", leftBalance);
-
-      // // Deduct from wallet within transaction
-      // const [updateCount] = await Wallet.update(
-      //   { wa_amount_balance: leftBalance },
-      //   {
-      //     where: { wa_id: walletData.wa_id },
-      //     transaction: t,
-      //   }
-      // );
-
-      // if (updateCount === 0) {
-      //   await t.rollback();
-      //   return res.status(500).json({
-      //     status: false,
-      //     message: "Failed to update wallet balance",
-      //   });
-      // }
-
-      // // Create wallet transaction within the same transaction
-      // walletTransaction = await WalletTransaction.create(
-      //   {
-      //     wat_wa_id: walletData.wa_id,
-      //     wat_amount: totalCost,
-      //     wat_type: "debit",
-      //     wat_ref_id: "", // Will be updated with booking ID later
-      //     wat_currency: req.user.currency,
-      //     wat_narration: `Hotel Booking created`,
-      //   },
-      //   { transaction: t }
-      // );
-
-      paymentProcessed = true;
-    } else if (value.payment_method === "razorpay") {
-      // Verify payment from Stripe
-      if (!cachedData.payment_details?.razorpay?.paymentIntent) {
+    if (value.payment_method === "razorpay") {
+      // Verify payment from Razorpay
+      if (!cachedData.payment_details?.razorpay?.order_id) {
         await t.rollback();
         return res.status(400).json({
           status: false,
-          message: "Missing Razorpay payment intent",
+          message: "Missing Razorpay order ID in session",
         });
       }
 
-      const intentId = cachedData.payment_details.razorpay.paymentIntent;
+      const sessionOrderId = cachedData.payment_details.razorpay.order_id;
+
+      // Validate that the order_id matches
+      if (sessionOrderId !== value.razorpay_order_id) {
+        await t.rollback();
+        return res.status(400).json({
+          status: false,
+          message: "Order ID mismatch - payment verification failed",
+        });
+      }
 
       try {
-        const paymentStatus = await PaymentService.verifyPayment(
+        // Verify payment signature
+        const verificationData = {
+          orderId: value.razorpay_order_id,
+          paymentId: value.razorpay_payment_id,
+          signature: value.razorpay_signature
+        };
+
+        const paymentVerified = await PaymentService.verifyPayment(
           "razorpay",
-          intentId
+          verificationData
         );
 
-        if (!paymentStatus) {
+        if (!paymentVerified) {
           await t.rollback();
           return res.status(400).json({
             status: false,
-            message: "Payment verification failed",
+            message: "Payment signature verification failed",
           });
         }
 
+        // Additional verification: Check payment status with Razorpay
+        // const paymentSession = await PaymentService.refetchPaymentSession(
+        //   "razorpay",
+        //   value.razorpay_payment_id
+        // );
+
+        // if (!paymentSession.status || paymentSession.payment.status !== 'captured') {
+        //   await t.rollback();
+        //   return res.status(400).json({
+        //     status: false,
+        //     message: "Payment was not successful",
+        //     payment_status: paymentSession.payment?.status || 'unknown'
+        //   });
+        // }
+
         paymentProcessed = true;
+       
+
       } catch (verificationError) {
-        console.error("Payment verification error:", verificationError);
+        console.error("Razorpay payment verification error:", verificationError);
         await t.rollback();
         return res.status(500).json({
           status: false,
           message: "Payment verification failed",
+          error: verificationError.message
         });
       }
     }
@@ -1668,19 +1719,41 @@ const makePayment = async (req, res, next) => {
           {
             model: HotelBooking,
             as: "hotelBooking",
-            requried: true,
+            required: true,
           },
         ],
+        transaction: t // Add transaction to the query
       });
+
+      if (!booking) {
+        await t.rollback();
+        return res.status(400).json({
+          status: false,
+          message: "Booking not found",
+        });
+      }
+
+      // Store payment details in booking
+      const paymentInfo = {
+        gateway: "razorpay",
+        order_id: value.razorpay_order_id,
+        payment_id: value.razorpay_payment_id,
+        signature: value.razorpay_signature,
+        amount_paid: totalCost,
+        currency: booking.bo_currency,
+        payment_date: new Date().toISOString()
+      };
 
       await Booking.update(
         {
           bo_payment_status: 1,
+          bo_payment_info: paymentInfo // Store payment details
         },
         {
           where: {
             bo_id: cachedData.booking_id,
           },
+          transaction: t
         }
       );
 
@@ -1692,15 +1765,18 @@ const makePayment = async (req, res, next) => {
           where: {
             bo_id: cachedData.booking_id,
           },
+          transaction: t
         }
       );
 
-      //bookingType = "CONFIRMED";
+       //bookingType = "CONFIRMED";
+
+      // Commit transaction for existing booking update
+      await t.commit();
 
       const bookingData = {
         bo_booking_id: booking.bo_booking_id,
-        guest_name:
-          cachedData.guests[0].firstName + " " + cachedData.guests[0].lastName,
+        guest_name: cachedData.guests[0].firstName + " " + cachedData.guests[0].lastName,
         guest_count: cachedData.guests.length - 1,
         bo_destination: booking.bo_destination,
         address: booking.hotelBooking?.hb_hotel_details?.address,
@@ -1717,74 +1793,38 @@ const makePayment = async (req, res, next) => {
         cancel_policy: booking.hotelBooking.hb_cancel_policy?.timeline ?? [],
         policy: booking?.hotelBooking.hb_policy ?? [],
         termsAndConditions: termsAndConditions,
+        payment_info: paymentInfo // Include payment info in response
       };
 
+      console.log("booking", bookingData);
 
-      console.log("booking", bookingData)
 
-      //send email
-      hotelNotificationService.sendBookingCreated({
-        bookingType: "CONFIRMED",
-        data: bookingData,
-        email: req.user.email,
-      });
+      //   hotelNotificationService.sendBookingCreated({
+      //   bookingType: "CONFIRMED",
+      //   data: bookingData,
+      //   email: req.user.email,
+      // });
+
 
       return res.status(200).json({
         status: true,
-        message: "Booking created successfully",
+        message: "Booking confirmed and payment processed successfully",
         data: {
           booking_id: booking.bo_id,
           hotel_booking_id: booking.hotelBooking.hb_id,
+          payment_details: paymentInfo
         },
       });
     } else {
-      // Create booking in system within transaction
+      // Create new booking in system within transaction
       const lastBooking = await Booking.findOne({
         attributes: ["bo_id"],
         order: [["bo_id", "DESC"]],
+        transaction: t
       });
 
       const nextBookingId = lastBooking ? lastBooking.bo_id + 1 : 1;
       const bookingId = `LMG-${req.user.id}-${nextBookingId}`;
-
-      const booking = await Booking.create(
-        {
-          bo_user_id: req.user.id,
-          bo_booking_id: bookingId,
-          bo_quotation_id: 0,
-          bo_child_id: 0,
-          bo_from: "Hotel Booking",
-          bo_destination: cachedData.hotelName,
-          bo_booked_by: "agent",
-          bo_fare: totalCost,
-          bo_type: "hotel",
-          bo_journey_type: "hotel",
-          bo_booking_date: cachedData.requestData.checkIn,
-          bo_booking_time: cachedData.requestData.checkIn,
-          bo_currency: req.user.currency,
-          bo_full_amount: totalCost,
-          // bo_discount_amount: 0,
-          // bo_coupon_code: "",
-          bo_commission_amt: 0,
-          bo_payment_type: "razorpay",
-          bo_payment_status: 1,
-          bo_partner_ref_id: cachedData?.agent_reference_id || "",
-        },
-        { transaction: t }
-      );
-
-      // // Update wallet transaction with booking reference
-      // if (walletTransaction) {
-      //   await WalletTransaction.update(
-      //     { wat_ref_id: booking.bo_booking_id },
-      //     {
-      //       where: { wat_id: walletTransaction.wat_id },
-      //       transaction: t,
-      //     }
-      //   );
-      // }
-
-      const roomDetail = cachedData.room;
 
       // Validate and format dates
       const validateAndFormatDate = (dateValue, fieldName) => {
@@ -1847,11 +1887,63 @@ const makePayment = async (req, res, next) => {
         });
       }
 
+      // Generate proper booking date and time
+      const bookingDate = moment().format("YYYY-MM-DD");
+      const bookingTime = moment().format("YYYY-MM-DD HH:mm:ss");
+
+      // Store payment details
+      const paymentInfo = {
+        gateway: "razorpay",
+        order_id: value.razorpay_order_id,
+        payment_id: value.razorpay_payment_id,
+        signature: value.razorpay_signature,
+        amount_paid: totalCost,
+        currency: req.user.currency,
+        payment_date: new Date().toISOString()
+      };
+
+      const booking = await Booking.create(
+        {
+          bo_user_id: req.user.id,
+          bo_booking_id: bookingId,
+          bo_quotation_id: 0,
+          bo_child_id: 0,
+          bo_from: "Hotel Booking",
+          bo_destination: cachedData.hotelName,
+          bo_booked_by: "agent",
+          bo_fare: totalCost,
+          bo_type: "hotel",
+          bo_journey_type: "hotel",
+          bo_booking_date: bookingDate,
+          bo_booking_time: bookingTime,
+          bo_currency: req.user.currency,
+          bo_full_amount: totalCost,
+          bo_commission_amt: 0,
+          bo_payment_type: "online",
+          bo_payment_status: 1,
+          bo_partner_ref_id: cachedData?.agent_reference_id || "",
+          bo_payment_details: paymentInfo // Store payment details
+        },
+        { transaction: t }
+      );
+
+      const roomDetail = cachedData.room;
+
       let cancellation_policy = await storageService.getCancellationPolicy(
         cachedData.hotel_id,
         roomDetail.option_id
       );
+
       // Create hotel booking within transaction
+      const normalizeTime = (timeValue) => {
+        if (!timeValue) return null;
+
+        const m = moment(timeValue, ["h:mm A", "HH:mm", "HH:mm:ss"], true);
+        if (!m.isValid()) return null;
+
+        return m.format("HH:mm:ss"); // DB expects 24h format
+      };
+
       const hotelBooking = await HotelBooking.create(
         {
           bo_id: booking.bo_id,
@@ -1869,12 +1961,12 @@ const makePayment = async (req, res, next) => {
           hb_free_cancellation_till: roomDetail.free_cancellation_till,
           hb_hold_available_till: roomDetail.ddt,
           hb_policy: cachedData?.policy ?? [],
-          hb_check_in_time:
-            cachedData?.conditions?.checkin_details?.checkin?.checkin_start ??
-            null,
-          hb_check_out_time:
-            cachedData?.conditions?.checkin_details?.checkout?.checkout_start ??
-            null,
+          hb_check_in_time: normalizeTime(
+            cachedData?.conditions?.checkin_details?.checkin?.checkin_start
+          ),
+          hb_check_out_time: normalizeTime(
+            cachedData?.conditions?.checkin_details?.checkout?.checkout_start
+          ),
         },
         { transaction: t }
       );
@@ -1991,8 +2083,6 @@ const makePayment = async (req, res, next) => {
               // Update booking with Tripjack details within transaction
               await Booking.update(
                 {
-                  // bo_assigned_price: provider_booking_res.booking_price,
-                  //bo_assigned_currency: provider_booking_res.booking_currency,
                   bo_extra_info: provider_booking_res,
                 },
                 {
@@ -2031,7 +2121,6 @@ const makePayment = async (req, res, next) => {
               "Booking failed at provider level. Payment has been reversed.",
           });
         }
-      } else {
       }
 
       // If everything is successful, commit the transaction
@@ -2056,9 +2145,10 @@ const makePayment = async (req, res, next) => {
         cancel_policy: cancellation_policy?.timeline ?? [],
         policy: cachedData?.policy ?? [],
         termsAndConditions: termsAndConditions,
+        payment_info: paymentInfo // Include payment info in response
       };
 
-      //send email
+       //send email
       // hotelNotificationService.sendBookingCreated({
       //   bookingType: bookingType,
       //   data: bookingData,
@@ -2072,6 +2162,7 @@ const makePayment = async (req, res, next) => {
           booking_id: booking.bo_id,
           hotel_booking_id: hotelBooking.hb_id,
           provider_booking_response: provider_booking_res,
+          payment_details: paymentInfo
         },
       });
     }

@@ -30,7 +30,7 @@ const initExchangeRates = async () => {
   });
 
   console.log("Exchange data:", exchangeRates);
-  //client.HSET("exchange_rates", exchangeRates);
+  // client.HSET("exchange_rates", exchangeRates);
 };
 
 // Function to get exchange rate for a particular currency
@@ -48,7 +48,7 @@ const getExchangeRate = async (currencyCode) => {
       }
       const exchangeRate = currency.cur_exchange_rate;
       // Cache the exchange rate and symbol in Redis
-      //client.HSET("exchange_rates", currencyCode, exchangeRate);
+      // client.HSET("exchange_rates", currencyCode, exchangeRate);
       return exchangeRate;
     }
     console.log("data", data);
