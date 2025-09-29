@@ -2,6 +2,7 @@ const axios = require("axios");
 const Booking = require("../../../models/booking");
 const EsimBooking = require("../../../models/EsimBooking");
 const { encryptString } = require("../../../helpers/encoder.helper");
+const Joi = require("joi");
 
 const getPopularDestinations = async (req, res, next) => {
   try {
@@ -193,24 +194,50 @@ const bookingCheckout = async (req, res, next) => {
 
 const createBooking = async (req, res,next) => {
     try {
-        
-        const {guest_name, email, phone, plan_id,agent_reference_id, coupon} = req.body;
 
-        const LEAMIGO_ENDPOINT =`https://staging.leamigo.com/agent/panel/esim/create-booking`;
+      const schema = Joi.object({
+         guest_name: Joi.string().required(),
+            email: Joi.string().required(),
+            phone: Joi.string().required(),
+            plan_id: Joi.string().required(),
+            agent_reference_id: Joi.string().allow("", null),
+            coupon: Joi.string().allow("", null),
+      })
+        
+       const { error, value } = schema.validate(req.body, { abortEarly: false });
+    if (error) {
+      var errors = [];
+      errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "validation error",
+        data: errors,
+      });
+    }
+
+    const {guest_name, email, phone, plan_id , agent_reference_id, coupon} = value
+
+
+        
+
+
+//         const {guest_name, email, phone, plan_id,agent_reference_id, coupon} = req.body;
+
+//         const LEAMIGO_ENDPOINT =`https://staging.leamigo.com/agent/panel/esim/create-booking`;
         const config = {
        headers:{
      "x-api-key": process.env.LEAMIGO_API_KEY,
         "Content-Type": "application/json"
   }
 }
- const response = await axios.post(LEAMIGO_ENDPOINT,
-    {guest_name, email, phone, plan_id,agent_reference_id, coupon},
-    config
-  )
+//  const response = await axios.post(LEAMIGO_ENDPOINT,
+//     {guest_name, email, phone, plan_id,agent_reference_id, coupon},
+//     config
+//   )
 
-  const encodedUrl = response.data.data.encodedURL;
-  const bookingids = response.data.data.bookingId;
-  console.log(encodedUrl)
+//   const encodedUrl = response.data.data.encodedURL;
+//   const bookingids = response.data.data.bookingId;
+//   console.log(encodedUrl)
 
   const LEAMIGO_ENDPOINT1 =`https://staging.leamigo.com/agent/panel/esim/booking-checkout?planId=${plan_id}`
        
@@ -245,8 +272,8 @@ const createBooking = async (req, res,next) => {
 
   let booking = await Booking.create({
     bo_user_id: req.user.id,
-    bo_booking_id:"LMG-" + req.user.id + "-" + plan_id,
-    bo_quotation_id: plan_id,
+    bo_booking_id:"OPE-" + req.user.id + "-" + plan_id,
+    bo_quotation_id: matchingPlan.plan_id,
     bo_child_id: 0,
     bo_vehicle_id: 0,
     bo_type: "esim",
@@ -280,6 +307,10 @@ const createBooking = async (req, res,next) => {
    await booking.save();
 
 
+   const bookingIds = [booking.bo_id]
+   const encodedURL = encryptString(JSON.stringify(bookingIds))
+
+
    let esimBooking = await EsimBooking.create({
     bo_id: booking.bo_id,
     plan_id:matchingPlan.plan_id,
@@ -298,8 +329,8 @@ const createBooking = async (req, res,next) => {
     status:true,
     message:"Booking created sucessfully",
     data: {
-      encodedURL:encodedUrl,
-      bookingId:bookingids
+      encodedURL:encodedURL,
+      bookingId:bookingIds
     }
   })
 
