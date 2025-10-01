@@ -80,7 +80,7 @@ const login = async (req, res) => {
 
     const authtoken = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '7d' });
 
-    const { user_password, ...userWithoutPassword } = user.dataValues || user;
+    const { user_password,user_email_otp,  ...userWithoutSenstiveData } = user.dataValues || user;
 
     const cookieOptions = {
       httpOnly:true,
@@ -101,7 +101,7 @@ const login = async (req, res) => {
           email: user.user_email,
           role: user.user_role,
           name: `${user.user_fname} ${user.user_lname}`,
-          ...userWithoutPassword
+          ...userWithoutSenstiveData
         }
        });
 
