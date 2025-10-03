@@ -8,7 +8,7 @@ const {authMiddleware} = require("../../middlewares/userAuthMiddleware")
 router.get("/locations",authMiddleware,hotelController.destinationSearch);
 router.post('/search',authMiddleware, hotelController.hotelListing);
 router.get('/price-updates/stream/:search_key', hotelController.streamPriceUpdates);
-router.post('/search/paginate', hotelController.getPaginatedHotels);
+router.post('/search/paginate', authMiddleware, hotelController.getPaginatedHotels);
 router.post("/details",authMiddleware,hotelController.hotelDetails);
 router.post("/getcancellation-policy",authMiddleware,hotelController.getCancellationPolicy);
 router.post("/pre-booking",authMiddleware,hotelController.preBooking);

@@ -622,13 +622,15 @@ const resetPassword = async(req, res) => {
 
 const getUserprofile = async (req, res, next) => {
   try {
-    
     const user = req.user;
     
+    // Destructure to exclude user_email_otp
+    const { user_email_otp, ...userWithoutOtp } = user;
+   
     res.status(200).json({
       status: true,
       message: "User profile retrieved successfully",
-      user: user
+      user: userWithoutOtp
     });
   } catch (error) {
     console.error('Get user profile error:', error);
@@ -639,7 +641,6 @@ const getUserprofile = async (req, res, next) => {
     });
   }
 };
-
   
 
 
