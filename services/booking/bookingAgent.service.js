@@ -223,7 +223,7 @@ class BookingAgentService extends BookingService {
     });
     
     const emailData = {
-      subject: "Your Leamigo eSIM Booking Confirmation",
+      subject: "Your Operose eSIM Booking Confirmation",
       name: (user.user_fname || "") + " " + (user.user_lname || ""),
       booking_id: booking.bo_booking_id,
       guest_name: booking.bo_guest_name,
