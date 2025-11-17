@@ -7,7 +7,7 @@ const { encryptArray } = require("../../helpers/encoder.helper");
 const { errorHandler } = require("../../utils/error"); // Add this import
 const jwt = require("jsonwebtoken");
 const mailService = require("../email/mail.service");
-const { sendOTPEmail, sendOtpGmail } = require("../email/providers/nodemailer.provider");
+const nodemailerProvider = require("../email/providers/nodemailer.provider");
 
 class AuthService {
 
@@ -117,7 +117,7 @@ class AuthService {
 
     console.log(`Sending OTP ${otp} to email ${email}`);
 
-    await sendOtpGmail(
+    await nodemailerProvider.sendOtpGmail(
 
         email,
         name,

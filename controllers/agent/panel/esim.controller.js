@@ -3,11 +3,13 @@ const Booking = require("../../../models/booking");
 const EsimBooking = require("../../../models/EsimBooking");
 const { encryptString } = require("../../../helpers/encoder.helper");
 const Joi = require("joi");
+const moment = require("moment");
 
 const getPopularDestinations = async (req, res, next) => {
   try {
     const { limit } = req.query;
-    const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/popular-destinations?limit=${limit || 5}`;
+    const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/esim/popular-destinations?limit=${limit || 5}`;
+    // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/popular-destinations?limit=${limit || 5}`;
 
     console.log("Using API Key:", process.env.LEAMIGO_API_KEY);
 
@@ -40,7 +42,8 @@ const getPopularDestinations = async (req, res, next) => {
 const getRegionsWithStartingPrice = async(req, res, next) => {
     try {
 
-        const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/regions`;
+        const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/esim/regions`;
+        // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/regions`;
 
           const config = {
     headers:{
@@ -82,7 +85,8 @@ const getPlansforCountry = async (req, res, next) => {
     try {
          const {type, code} = req.params;
 
-    const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/plans/${type}/${code}`;
+    const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/esim/plans/${type}/${code}`;
+    // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/plans/${type}/${code}`;
 ;
 
 const config = {
@@ -119,7 +123,8 @@ const searchEsim = async (req,res, next) => {
 
         const {query } = req.query;
 
-        const LEAMIGO_ENDPOINT =`https://staging.leamigo.com/agent/panel/esim/search?query=${query}`
+        const LEAMIGO_ENDPOINT =`https://api.leamigo.com/agent/panel/esim/search?query=${query}`
+        // const LEAMIGO_ENDPOINT =`https://staging.leamigo.com/agent/panel/esim/search?query=${query}`
 
 
         const config = {
@@ -159,7 +164,8 @@ const bookingCheckout = async (req, res, next) => {
 
         const {planId} = req.query;
 
-        const LEAMIGO_ENDPOINT =`https://staging.leamigo.com/agent/panel/esim/booking-checkout?planId=${planId}`
+        const LEAMIGO_ENDPOINT =`https://api.leamigo.com/agent/panel/esim/booking-checkout?planId=${planId}`
+        // const LEAMIGO_ENDPOINT =`https://staging.leamigo.com/agent/panel/esim/booking-checkout?planId=${planId}`
         const config = {
     headers:{
      "x-api-key": process.env.LEAMIGO_API_KEY,
@@ -239,7 +245,8 @@ const createBooking = async (req, res,next) => {
 //   const bookingids = response.data.data.bookingId;
 //   console.log(encodedUrl)
 
-  const LEAMIGO_ENDPOINT1 =`https://staging.leamigo.com/agent/panel/esim/booking-checkout?planId=${plan_id}`
+  const LEAMIGO_ENDPOINT1 =`https://api.leamigo.com/agent/panel/esim/booking-checkout?planId=${plan_id}`
+  // const LEAMIGO_ENDPOINT1 =`https://staging.leamigo.com/agent/panel/esim/booking-checkout?planId=${plan_id}`
        
 
         const response1 = await axios.get(LEAMIGO_ENDPOINT1,config )
@@ -251,11 +258,17 @@ const createBooking = async (req, res,next) => {
         
 
 
-  const LEAMIGO_ENDPOINT2 = `https://staging.leamigo.com/agent/panel/esim/plans/${type}/${code}`;     
+  const LEAMIGO_ENDPOINT2 = `https://api.leamigo.com/agent/panel/esim/plans/${type}/${code}`;     
+  // const LEAMIGO_ENDPOINT2 = `https://staging.leamigo.com/agent/panel/esim/plans/${type}/${code}`;     
    
   const response2 = await axios.get(LEAMIGO_ENDPOINT2, config);
 
   const conData = response2.data.data;
+
+
+  console.log(conData)
+
+
 
 
   const matchingPlan = conData.plans.find(plan => plan.plan_product_id === plan_id)
@@ -267,6 +280,15 @@ const createBooking = async (req, res,next) => {
             });
         }
   
+
+              // Generate booking ID
+            const lastBooking = await Booking.findOne({
+              attributes: ["bo_id"],
+              order: [["bo_id", "DESC"]],
+            });
+        
+             const nextBookingId = lastBooking ? lastBooking.bo_id + 1 : 1;
+             const baseBookingId = `OPE-${req.user.id}-${nextBookingId}`;
         
 
 
@@ -286,29 +308,44 @@ const createBooking = async (req, res,next) => {
     bo_guest_email: email,
     bo_guest_phone: phone,
       bo_passenger_count: 1,
-            bo_adults: 1,
-            bo_child: 0,
-           
-            cancellation_policy_id: 0,
+      bo_adults: 1,
+      bo_child: 0,
+      cancellation_policy_id: 0,
             bo_currency: req.user.currency,
-             bo_booking_date: new Date(),
-            bo_booking_time: new Date(),
-                bo_coupon_code: coupon,
+             bo_booking_date:moment.utc(new Date()).format("YYYY-MM-DD"),  // Date as string
+            bo_booking_time: moment.utc(new Date()).format("HH:mm:ss"),  // Time as string
+            bo_coupon_code: coupon,
             bo_commission_amt: 0,
             bo_parent_agent_commission_amt: 0,
             bo_payment_status: 0,
             bo_from:data.plan_name,
             bo_fare:data.plan_price,
-             bo_destination:
-                "",
+            bo_destination:   "",
             bo_partner_ref_id: agent_reference_id || null,
+            bo_extra_info: {
+              plan_id:matchingPlan.plan_id,
+              plan_product_id:matchingPlan.plan_product_id,
+              plan_name:matchingPlan.plan_name,
+              plan_currency: matchingPlan.plan_currency,
+      plan_price: matchingPlan.plan_price,
+      plan_currency_symbol: matchingPlan.plan_currency_symbol,
+      plan_currency_code: matchingPlan.plan_currency_code,
+      plan_data_allowed: matchingPlan.plan_data_allowed,
+      plan_duration: matchingPlan.plan_duration,
+            }
+           
+
+
+
+
+
   })
 
    await booking.save();
 
 
-   const bookingIds = [booking.bo_id]
-   const encodedURL = encryptString(JSON.stringify(bookingIds))
+   
+   const encodedURL = encryptString(JSON.stringify([booking.bo_id]))
 
 
    let esimBooking = await EsimBooking.create({
@@ -330,7 +367,7 @@ const createBooking = async (req, res,next) => {
     message:"Booking created sucessfully",
     data: {
       encodedURL:encodedURL,
-      bookingId:bookingIds
+      bookingId:booking.bo_booking_id
     }
   })
 

@@ -339,6 +339,14 @@ const cleanupOldLogs = async (daysToKeep = 30) => {
 };
 
 
+let bookingCounter = 0;
+
+const generateBookingId = (userId) => {
+    bookingCounter += 1;
+    return `OPE-${userId}-${bookingCounter}`;
+};
+
+
 
 module.exports = {
   HoursBeforeBooking,
@@ -347,5 +355,6 @@ module.exports = {
   calculateCommission,
   isTimeInRange,
   BookingUpdateWebhook,
-  logToFile
+  logToFile,
+  generateBookingId
 };

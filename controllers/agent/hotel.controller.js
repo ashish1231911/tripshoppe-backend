@@ -30,6 +30,9 @@ const {
 } = require("../../helpers/encoder.helper");
 const hotelv2Service = require("../../services/hotel/hotelv2.service");
 const PaymentService = require("../../services/payments/payment.service");
+const User = require("../../models/users");
+const Wallet = require("../../models/wallet");
+const WalletTransaction = require("../../models/wallet_transaction")
 
 const destinationSearch = async (req, res, next) => {
   try {
@@ -1065,7 +1068,7 @@ const holdBooking = async (req, res, next) => {
     });
 
     const nextBookingId = lastBooking ? lastBooking.bo_id + 1 : 1;
-    const bookingId = `LMG-${req.user.id}-${nextBookingId}`;
+    const bookingId = `OPE-${req.user.id}-${nextBookingId}`;
 
     // Format dates
     const formatDate = (dateValue) => {
@@ -1261,8 +1264,28 @@ const createPayment = async (req, res, next) => {
     let totalCost = preBookingObj.converted_price;
 
     //create a razorpay payment session
-    const activeGateways = [ "razorpay"];
+    const activeGateways = ["wallet", "razorpay"];
+
+    var wallet_data = {
+      amount:0,
+      currency:"USD",
+      remaining_amount:0
+    }
   
+
+    if(activeGateways.includes("wallet")){
+      const wallet_details = await Wallet.findOne({
+        where:{
+          wa_user_id : req.user.id
+        }
+      });
+
+      if(wallet_details){
+        wallet_data.amount = wallet_details.wa_amount_balance;
+        wallet_data.currency = req.user.currency;
+        wallet_data.remaining_amount = wallet_details.wa_amount_balance -totalCost;
+      }
+    }
 
     var payment_details = {};
 
@@ -1344,6 +1367,7 @@ const createPayment = async (req, res, next) => {
       ...preBookingObj,
       ...value,
       payment_details,
+      wallet_data,
       activeGateways,
        payment_session_id: payment_session_id,
       created_at: new Date().toISOString(),
@@ -1439,7 +1463,28 @@ const getPaymentSession = async (req, res, next) => {
       let totalCost = booking.bo_fare;
 
       //create a stripe payment session
-      const activeGateways = [ "razorpay"];
+      const activeGateways = ["wallet", "razorpay"];
+
+      var wallet_data = {
+        amount: 0,
+        currency: "USD",
+        remaining_amount: 0
+      }
+
+      if(activeGateways.includes("wallet")){
+        var wallet_details = await Wallet.findOne({
+          where:{
+            wa_user_id:req.user.id
+          }
+        });
+
+        if(wallet_details){
+          wallet_data.amount = wallet_details.wa_amount_balance;
+          wallet_data.currency = booking.bo_currency;
+          wallet_data.remaining_amount =
+            wallet_details.wa_amount_balance - totalCost;
+        }
+      }
       
 
       var payment_details = {};
@@ -1525,6 +1570,7 @@ const getPaymentSession = async (req, res, next) => {
         room: booking.hotelBooking.hb_room_details,
         guests: booking.hotelBooking.hb_guest_names,
         payment_details,
+        wallet_data,
         activeGateways,
       };
 
@@ -1555,7 +1601,7 @@ const makePayment = async (req, res, next) => {
     // Input validation
     const schema = Joi.object({
       payment_session_id: Joi.string().required(),
-      payment_method: Joi.string().valid("razorpay").required(),
+      payment_method: Joi.string().valid("wallet", "razorpay").required(),
       // Add Razorpay verification fields
       razorpay_order_id: Joi.string().when('payment_method', {
         is: 'razorpay',
@@ -1626,8 +1672,77 @@ const makePayment = async (req, res, next) => {
 
     // Process payment based on method
     let paymentProcessed = false;
+    let walletTransaction = null;
+    let walletData = null;
+    let originalWalletBalance = null;
 
-    if (value.payment_method === "razorpay") {
+    if(value.payment_method === "wallet"){
+      walletData = await Wallet.findOne({
+        where:{
+          wa_user_id: req.user.id
+        },
+          transaction: t,
+      })
+
+      if(!walletData){
+        await t.rollback();
+        return res.status(400).json({
+          status: false,
+          message: "Wallet not found",
+        });
+      }
+ // Store original balance for potential rollback
+      originalWalletBalance = parseFloat(walletData.wa_amount_balance);
+
+ // Check if sufficient balance exists
+ if(originalWalletBalance < totalCost){
+   await t.rollback();
+        return res.status(400).json({
+          status: false,
+          message: "Insufficient balance in wallet",
+        });
+ }
+
+ console.log("Wallet balance", originalWalletBalance, totalCost);
+ let leftBalance =  parseFloat((originalWalletBalance- totalCost).toFixed(2));
+
+   console.log("Left balance", leftBalance);
+      console.log("Setting Balance", leftBalance);
+
+      const [updateCount] = await Wallet.update(
+        { wa_amount_balance: leftBalance },
+        {
+          where:{wa_id: walletData.wa_id},
+          transaction: t,
+        }
+      );
+
+      if(updateCount === 0){
+        await t.rollback();
+        return res.status(500).json({
+          status: false,
+          message: "Failed to update wallet balance",
+        });
+      }
+
+     // Create wallet transaction within the same transaction
+      walletTransaction = await WalletTransaction.create(
+        {
+          wat_wa_id: walletData.wa_id,
+          wat_amount: totalCost,
+          wat_type: "debit",
+          wat_ref_id: "", // Will be updated with booking ID later
+          wat_currency: req.user.currency,
+          wat_narration: `Hotel Booking created`,
+        },
+        { transaction: t }
+      );
+
+      paymentProcessed = true;
+    }
+
+
+   else if (value.payment_method === "razorpay") {
       // Verify payment from Razorpay
       if (!cachedData.payment_details?.razorpay?.order_id) {
         await t.rollback();
@@ -1799,11 +1914,11 @@ const makePayment = async (req, res, next) => {
       console.log("booking", bookingData);
 
 
-      //   hotelNotificationService.sendBookingCreated({
-      //   bookingType: "CONFIRMED",
-      //   data: bookingData,
-      //   email: req.user.email,
-      // });
+        hotelNotificationService.sendBookingCreated({
+        bookingType: "CONFIRMED",
+        data: bookingData,
+        email: req.user.email,
+      });
 
 
       return res.status(200).json({
@@ -1824,7 +1939,7 @@ const makePayment = async (req, res, next) => {
       });
 
       const nextBookingId = lastBooking ? lastBooking.bo_id + 1 : 1;
-      const bookingId = `LMG-${req.user.id}-${nextBookingId}`;
+      const bookingId = `OPE-${req.user.id}-${nextBookingId}`;
 
       // Validate and format dates
       const validateAndFormatDate = (dateValue, fieldName) => {
@@ -1892,7 +2007,12 @@ const makePayment = async (req, res, next) => {
       const bookingTime = moment().format("YYYY-MM-DD HH:mm:ss");
 
       // Store payment details
-      const paymentInfo = {
+        const paymentInfo = value.payment_method === "wallet" ? {
+        gateway: "wallet",
+        amount_paid: totalCost,
+        currency: req.user.currency,
+        payment_date: new Date().toISOString()
+      } : {
         gateway: "razorpay",
         order_id: value.razorpay_order_id,
         payment_id: value.razorpay_payment_id,
@@ -1901,6 +2021,9 @@ const makePayment = async (req, res, next) => {
         currency: req.user.currency,
         payment_date: new Date().toISOString()
       };
+
+
+      const paymentType = value.payment_method === "razorpay" ? "online" : value.payment_method;
 
       const booking = await Booking.create(
         {
@@ -1919,7 +2042,7 @@ const makePayment = async (req, res, next) => {
           bo_currency: req.user.currency,
           bo_full_amount: totalCost,
           bo_commission_amt: 0,
-          bo_payment_type: "online",
+          bo_payment_type: paymentType,
           bo_payment_status: 1,
           bo_partner_ref_id: cachedData?.agent_reference_id || "",
           bo_payment_details: paymentInfo // Store payment details
@@ -2149,11 +2272,11 @@ const makePayment = async (req, res, next) => {
       };
 
        //send email
-      // hotelNotificationService.sendBookingCreated({
-      //   bookingType: bookingType,
-      //   data: bookingData,
-      //   email: req.user.email,
-      // });
+      hotelNotificationService.sendBookingCreated({
+        bookingType: bookingType,
+        data: bookingData,
+        email: req.user.email,
+      });
 
       return res.status(200).json({
         status: true,
@@ -2298,15 +2421,15 @@ const gethotelBooking = async (req, res, next) => {
         },
         {
           attributes: [
-            ["ag_email","email"],
-            ["ag_company_name","company_name"],
-            ["ag_company_phone","company_phone"],
-            ["ag_legal_city_name","city"],
-            ["ag_legal_address","address"],
-            ["ag_legal_address_postcode","postcode"]
+            ["user_email","email"],
+            ["user_company_name","company_name"],
+            ["user_company_phone","company_phone"],
+            ["user_legal_city_name","city"],
+            ["user_legal_address","address"],
+            ["user_legal_address_postcode","postcode"]
           ],
-          model: Agent,
-          as: "agent",
+          model: User,
+          as: "users",
         },
       ],
     });
@@ -2515,7 +2638,7 @@ const cancelBooking = async (req, res, next) => {
     // Find the booking
     const booking = await Booking.findOne({
       where: {
-        bo_ag_id: req.user.id,
+        bo_user_id: req.user.id,
         bo_id: value.booking_id,
         bo_type: "hotel",
       },

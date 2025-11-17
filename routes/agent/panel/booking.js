@@ -9,6 +9,10 @@ router.post("/fetch-booking-addons",authMiddleware, bookingController.fetchBooki
 router.post("/create-booking",authMiddleware, bookingController.createBooking);
 router.post("/payment-checkout",authMiddleware, bookingController.PaymentCheckout);
 router.post("/verify-payment",authMiddleware, bookingController.confirmPayment);
+router.post("/update-booking-payment", authMiddleware, bookingController.updateBookingPayment);
+router.post("/details",authMiddleware, bookingController.bookingDetails);
+router.post("/booking-list",authMiddleware, bookingController.bookingList);
+router.post("/applyCoupon", bookingController.applyCoupon)
 
 
 

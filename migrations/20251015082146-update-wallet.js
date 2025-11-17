@@ -10,13 +10,11 @@ module.exports = {
      * await queryInterface.createTable('users', { id: Sequelize.INTEGER });
      */
 
-    await queryInterface.renameColumn(
-      "bookings",
-       "bo_provider_details",
-       "bo_payment_details",
-
-    )
-
+    await queryInterface.addColumn("wallets","wa_currency",{
+      type:Sequelize.STRING,
+      allowNull:false,
+      defaultValue:"USD",
+    })
   },
 
   async down (queryInterface, Sequelize) {
@@ -26,10 +24,6 @@ module.exports = {
      * Example:
      * await queryInterface.dropTable('users');
      */
-    await queryInterface.renameColumn(
-      "bookings",
-      "bo_payment_details",
-      "bo_provider_details"
-    )
+    await queryInterface.removeColumn("wallets","wa_currency");
   }
 };

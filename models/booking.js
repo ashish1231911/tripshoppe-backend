@@ -2,7 +2,10 @@ const { DataTypes } = require("sequelize");
 const { sequelize } = require("./index");
 const HotelBooking =  require("./hotelBooking");
 const  {getCurrencySymbol}   = require("../helpers/currency.helper")
-const User = require("./users")
+const User = require("./users");
+const Vehicle = require("./vehicle");
+const City = require("./city");
+const EsimBooking = require("./EsimBooking");
 
 
 const Booking = sequelize.define(
@@ -166,9 +169,9 @@ const Booking = sequelize.define(
     bo_full_amount: {
       type: DataTypes.FLOAT,
     },
-    // bo_discount_amount: {
-    //   type: DataTypes.FLOAT,
-    // },
+    bo_discount_amount: {
+      type: DataTypes.FLOAT,
+    },
     cancellation_policy_id: {
       type: DataTypes.BIGINT,
       allowNull: false,
@@ -265,6 +268,25 @@ User.hasMany(Booking,{
   sourceKey:"user_id",
   as:"bookings"
 })
+
+
+Booking.hasOne(Vehicle, {
+  as: "vehicle",
+  foreignKey: "ve_id",
+  sourceKey: "bo_vehicle_id",
+});
+
+Booking.hasOne(City, {
+  as: "city",
+  foreignKey: "ci_id",
+  sourceKey: "bo_city",
+});
+
+Booking.hasOne(EsimBooking, {
+  foreignKey: "bo_id",
+  sourceKey: "bo_id",
+  as: "esimBooking",
+});
 
 
 Booking.belongsTo(User,{

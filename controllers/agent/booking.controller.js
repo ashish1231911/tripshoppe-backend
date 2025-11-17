@@ -5,7 +5,10 @@ const Country = require("../../models/country");
 const googleMapsService = require("../../services/googleMaps.service");
 const Quote = require("../../models/quote");
 const distanceService = require("../../services/distance.service");
-const { logToFile } = require("../../helpers/booking.helper");
+const { logToFile, HoursBeforeBooking } = require("../../helpers/booking.helper");
+const Vehicle = require("../../models/vehicle");
+const Booking = require("../../models/booking");
+const bookingAgentService = require("../../services/booking/bookingAgent.service");
 
 
 
@@ -132,7 +135,8 @@ const findCityByCoordinates = async (lat, long, includeStatus = true) => {
 const getQuotes = async (req, res, next) => {
   try {
      const {  destination, origin, journey_type,  pickupDate,returnDate, fetch_quotes, passengers } = req.body;
-     const LEAMIGO_ENDPOINT = "https://staging.leamigo.com/agent/booking/get-quotes";
+     const LEAMIGO_ENDPOINT = "https://api.leamigo.com/agent/booking/get-quotes";
+    //  const LEAMIGO_ENDPOINT = "https://staging.leamigo.com/agent/booking/get-quotes";
     const response = await axios.post(
       LEAMIGO_ENDPOINT,
       { destination, origin, journey_type,  pickupDate, returnDate , fetch_quotes, passengers},
@@ -198,7 +202,8 @@ const getQuote = async (req, res, next) => {
     const { quote_id, child_id } = req.params;
     console.log(`Fetching quote: ${quote_id}, child: ${child_id}`);
     
-    const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/get-quote/${quote_id}/${child_id}`;
+    const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/booking/get-quote/${quote_id}/${child_id}`;
+    // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/get-quote/${quote_id}/${child_id}`;
     console.log("Endpoint:", LEAMIGO_ENDPOINT);
     console.log("API Key:", process.env.LEAMIGO_API_KEY ? "Present" : "Missing");
     
@@ -266,7 +271,8 @@ const getQuotesById = async (req, res, next) => {
     }
 
     // Call Leamigo API (POST with body, not GET with param)
-    const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/get-quotes/${quote_id}`;
+    const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/booking/get-quotes/${quote_id}`;
+    // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/get-quotes/${quote_id}`;
     const response = await axios.get(
       LEAMIGO_ENDPOINT,
       {
@@ -324,7 +330,8 @@ const createBooking = async (req, res, next) => {
   flight_number
 } = req.body;
 
-const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/create-booking`;
+const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/booking/create-booking`;
+// const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/create-booking`;
 
 const config = {
   headers:{
@@ -372,13 +379,465 @@ const config = {
   }
 }
 
+const getBookingDetails = async (req, res,next) => {
+  try {
+    
+    const schema = Joi.object({
+          booking_id: Joi.string().required(),
+
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+    if (error) {
+      var errors = [];
+      errors = error.details.map((el) => el.message);
+      console.log(errors);
+      return res.status(422).json({
+        status: false,
+        message: "validation error",
+        data: errors,
+      });
+    }
+
+    console.log("booking_id", value.booking_id);
+
+      var booking = await Booking.findOne({
+      where: {
+        [Op.or] : {
+          bo_booking_id: value.booking_id,
+          bo_partner_ref_id : value.booking_id
+        },
+        bo_user_id: req.user.user_id,
+      },
+    });
+
+      if (!booking) {
+      return res.status(400).json({
+        status: false,
+        message: "Booking Not Found!",
+      });
+    }
+
+    var type = booking.bo_type;
+    var resObj = {
+      booking_id: booking.bo_booking_id,
+      guest_name:booking.bo_guest_name,
+       guest_email: booking.bo_guest_email,
+      guest_phone: booking.bo_guest_phone,
+      notes: booking.bo_comment,
+      total: booking.bo_fare,
+      currency: booking.bo_currency,
+      payment_method: booking.bo_payment_type,
+      payment_status: booking.bo_payment_status,
+      booking_status: booking.booking_status_text,
+      booking_date: booking.bo_booking_date,
+      booking_time: booking.bo_booking_time,
+      currency_fare: booking.currencyFare,
+      passengers: booking.bo_passenger_count,
+      luggage: booking.bo_luggage,
+      is_amend_allow: booking.bo_amend_allow,
+       is_cancel_allow: false,
+      type: booking.bo_type,
+      from: booking.bo_from,
+      to: booking.bo_destination,
+      created_date: booking.createdAt,
+      journey_type: booking.bo_journey_type,
+    }
+
+    if(type == "transfer" || type == "rental"){
+      if(booking.bo_vehicle_id){
+        var vehicle = await Vehicle.findOne({
+          where:{
+            ve_id:booking.bo_vehicle_id
+          }
+        });
+
+        if(vehicle) {
+          resObj.vehicle = {
+            id: vehicle.ve_id,
+            class:vehicle.ve_class,
+            capacity:vehicle.ve_max_capacity,
+          }
+        }
+      }
+    }
+
+    if(booking.bo_payment_status != 1){
+      resObj.is_amend_allow = false;
+      resObj.is_cancel_allow = false;
+    }else{
+       //
+      var hoursLeft = HoursBeforeBooking(
+        booking.bo_booking_date,
+        booking.bo_booking_time,
+      );
+      console.log(hoursLeft, hoursLeft < 24);
+      if (hoursLeft <= 0) {
+        resObj.is_amend_allow = false;
+        resObj.is_cancel_allow = false;
+      } else {
+        if (hoursLeft < 24) {
+          resObj.is_amend_allow = false;
+        } else {
+          resObj.is_amend_allow = true;
+        }
+        resObj.is_cancel_allow = true;
+      }
+    }
+
+     return res.status(200).json({
+      status: true,
+      message:"Detail found",
+      data: resObj
+     })
+
+
+  } catch (error) {
+    next(error)
+  }
+}
+
+
+const cancelBooking = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      booking_id:Joi.required()
+    })
+
+    const {error, value} = schema.validate(req.body, {abortEarly:false});
+
+      if (error) {
+      var errors = [];
+      errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "validation error",
+        data: errors,
+      });
+    }
+
+     let whereClause = {
+      bo_user_id: req.user.id
+    }
+
+    if (value.booking_id.includes("OPE")) {
+      whereClause.bo_booking_id = value.booking_id;
+    } else {
+      whereClause.bo_id = value.booking_id
+    }
+
+     //get proper booking id from OPE booking id
+    let booking = await Booking.findOne({
+      where: whereClause
+    })
+
+    if (!booking) {
+      return res.status(404).json({
+        status: false,
+        message: "Booking not found!"
+      })
+    }
+
+
+    const response = await bookingAgentService.cancelBooking(
+      booking.bo_booking_id,
+      req.user.user_id,
+      req.user.name
+    )
+
+
+    const config = {
+      headers: {
+        "x-api-key": process.env.LEAMIGO_API_KEY,
+        "Content-Type": "application/json"
+      }
+    }
+const leamigoBookingId = booking.bo_extra_info?.leamigo?.leamigo_booking_id;
+
+     console.log("Leamigo Booking ID:", leamigoBookingId);
+
+     let leamigoResponse = null;
+     let leamigoCancelled = false;
+
+     if(leamigoBookingId){
+       try {
+         
+         console.log("Cancelling Leamigo booking:", leamigoBookingId);
+         console.log("Leamigo data:", booking.bo_extra_info?.leamigo);
+         const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/booking/cancel-booking`;
+        //  const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/cancel-booking`;
+
+         const responsel = await axios.post(
+          LEAMIGO_ENDPOINT,
+          {
+            booking_id: leamigoBookingId
+          },
+          config
+         );
+
+          console.log("Leamigo cancellation response:", responsel.data);
+          leamigoResponse = responsel.data;
+        leamigoCancelled = true;
+
+
+         const updatedExtraInfo = {
+          ...booking.bo_extra_info,
+          leamigo: {
+            ...booking.bo_extra_info.leamigo,
+            cancelled_at: new Date().toISOString(),
+            cancellation_response: responsel.data
+          }
+        };
+
+         await booking.update({ bo_extra_info: updatedExtraInfo });
+
+
+        
+      } catch (leamigoError) {
+      console.error("Leamigo cancellation error:", leamigoError.response?.data || leamigoError.message);
+
+       leamigoResponse = {
+        error: true,
+         message: leamigoError.response?.data?.message || "Failed to cancel in Leamigo"
+       }
+      }
+     }else{
+       console.warn("No Leamigo booking ID found - skipping Leamigo cancellation");
+     }
+
+
+    
+
+    //  console.log("response",responsel)
+
+   return res.status(200).json({
+      status: true,
+      message: response.message,
+      leamigo_cancelled: leamigoCancelled,
+      leamigo_response: leamigoResponse
+    });
+
+    
+
+
+  } catch (error) {
+    next(error)
+  }
+}
+
+
+const amendmentRequest = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      booking_id: Joi.required(),
+      guest_name: Joi.string().optional(),
+      booking_date: Joi.date().greater(Date.now()).optional(),
+      booking_time: Joi.string().optional(),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+    if (error) {
+      const errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "validation error",
+        data: errors,
+      });
+    }
+
+    let booking = await Booking.findOne({
+      where: {
+        bo_booking_id: value.booking_id,
+        bo_user_id: req.user.user_id
+      }
+    });
+
+    if (!booking) {
+      return res.status(404).json({
+        status: false,
+        message: "Booking not found"
+      });
+    }
+
+    // Time left before booking 
+    let hours_left = await HoursBeforeBooking(booking.bo_booking_date, booking.bo_booking_time);
+    if (hours_left <= 1) {
+      return res.status(400).json({
+        status: false,
+        message: "Cannot Request Amendment - Less than 1 hour before booking"
+      });
+    }
+
+    const allowedStatuses = [0, 8];
+    if (!allowedStatuses.includes(booking.bo_status)) {
+      return res.status(400).json({
+        status: false,
+        message: "Booking status does not allow amendments"
+      });
+    }
+
+    const updateData = {};
+
+    if (value.booking_date) {
+      updateData.bo_booking_date = value.booking_date;
+    }
+
+    if (value.booking_time) {
+      updateData.bo_booking_time = value.booking_time;
+    }
+
+    // Update our booking
+    await booking.update(updateData);
+    await booking.save();
+
+    // Get Leamigo booking ID
+   const leamigoBookingId = booking.bo_extra_info?.leamigo?.leamigo_booking_id;
+
+    let leamigoResponse = null;
+    let leamigoAmended = false;
+
+    if (leamigoBookingId) {
+      try {
+        console.log("Amending Leamigo booking:", leamigoBookingId);
+
+        const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/booking/amendment-booking`;
+        // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/amendment-booking`;
+        const config = {
+          headers: {
+            "x-api-key": process.env.LEAMIGO_API_KEY,
+            "Content-Type": "application/json"
+          }
+        };
+
+        // Prepare amendment data for Leamigo
+        const leamigoAmendmentData = {
+          booking_id: leamigoBookingId,  // Use Leamigo booking ID
+          booking_date: value.booking_date || booking.bo_booking_date,
+          booking_time: value.booking_time || booking.bo_booking_time,
+          guest_name: value.guest_name || booking.bo_guest_name,
+        };
+
+        const response = await axios.put(LEAMIGO_ENDPOINT, leamigoAmendmentData, config);
+
+        console.log("Leamigo amendment response:", response.data);
+        leamigoResponse = response.data;
+        leamigoAmended = true;
+
+      } catch (leamigoError) {
+        console.error("Leamigo amendment error:", leamigoError.response?.data || leamigoError.message);
+        
+        // Don't fail the whole operation if Leamigo amendment fails
+        leamigoResponse = {
+          error: true,
+          message: leamigoError.response?.data?.message || "Failed to amend in Leamigo"
+        };
+      }
+    } else {
+      console.warn("No Leamigo booking ID found - skipping Leamigo amendment");
+    }
+
+    return res.status(201).json({
+      status: true,
+      message: "Amendment request created successfully",
+      data: {
+        booking_id: booking.bo_booking_id,
+        leamigo_amended: leamigoAmended,
+        leamigo_response: leamigoResponse,
+      }
+    });
+
+  } catch (error) {
+    next(error);
+  }
+};
+
+const updateBooking = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      booking_id: Joi.required(),
+      guest_name: Joi.string(),
+      guest_email: Joi.string(),
+      guest_phone: Joi.string(),
+      booking_date: Joi.date().required().greater(Date.now()),
+      booking_time: Joi.string(),
+      origin: Joi.object().keys({
+        type: Joi.string().optional().allow("airport", "location"),
+        display_address: Joi.string().required(),
+        lat: Joi.string().required(),
+        long: Joi.string().required(),
+      }),
+      destination: Joi.object().keys({
+        type: Joi.string().optional().allow("airport", "location"),
+        display_address: Joi.string().required(),
+        lat: Joi.string().required(),
+        long: Joi.string().required(),
+      }),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+    if (error) {
+      var errors = [];
+      errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "validation error",
+        data: errors,
+      });
+    }
+
+    let booking = await Booking.findOne({
+      where: {
+        bo_booking_id: value.booking_id
+      }
+    })
+
+    if (!booking) {
+      return res.status(200).json({
+        status: false,
+        message: "Invalid Booking id"
+      })
+    }
+
+    //time left before booking 
+    let hours_left = await HoursBeforeBooking(booking.bo_booking_date, booking.bo_booking_time);
+
+    if (hours_left <= 24) {
+
+    } else {
+      //find data which updated
+    }
+
+    const response = await bookingAgentService.updateBooking(
+      req.user.id,
+      value.booking_id,
+      value,
+      req.user.name,
+    );
+
+    return res.status(200).json({
+      status: true,
+      message: response.message,
+    });
+  } catch (e) {
+    next(e);
+  }
+};
+
+
+
+
 module.exports = {
   locationSearchGoogle,
   locationCoordinatesGoogle,
   getQuotes,
   getQuotesById,
   getQuote,
-  createBooking
+  createBooking, 
+
+  updateBooking,
+
+  amendmentRequest,
+  cancelBooking
 
 }
 

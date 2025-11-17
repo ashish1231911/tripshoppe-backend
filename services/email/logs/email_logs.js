@@ -1,4 +1,4 @@
-const EmailLogs = require("../../models/email_logs");
+const EmailLogs = require("../../../models/email_logs");
 
 
 class EmailLogsService{
@@ -8,7 +8,8 @@ class EmailLogsService{
         subject,
         provider,
         status,
-        details
+        details,
+        booking_id
     )
     {
         try {
@@ -18,7 +19,8 @@ class EmailLogsService{
             type: subject,
             provider,
             status,
-            details
+            details,
+            booking_id
            })  
         } catch (error) {
             console.error("Error logging email status:", error);

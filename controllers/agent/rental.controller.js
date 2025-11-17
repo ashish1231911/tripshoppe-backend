@@ -13,7 +13,8 @@ const getCities = async (req, res, next) => {
       });
     }
 
-    const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/rental/getCities?city=${city}`;
+    const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/rental/getCities?city=${city}`;
+    // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/rental/getCities?city=${city}`;
 
     const config = {
       headers: {
@@ -39,7 +40,8 @@ const getRentals = async (req, res, next) => {
   try {
     const { city_id, pickup, pickup_date, duration } = req.body;
     const LEAMIGO_ENDPOINT =
-      "https://staging.leamigo.com/agent/rental/getRentals";
+      "https://api.leamigo.com/agent/rental/getRentals";
+      // "https://staging.leamigo.com/agent/rental/getRentals";
 
     const config = {
       headers: {

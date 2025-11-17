@@ -47,11 +47,158 @@ const User = sequelize.define(
       type: DataTypes.INTEGER,
       allowNull: true,
     },
-      currency: {
+    currency: {
       type: DataTypes.STRING,
       allowNull: false,
-      defaultValue: "INR", // 👈 matches your migration
+      defaultValue: "INR",
     },
+    // Company Information
+    user_company_name: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_company_type: {
+      type: DataTypes.ENUM(
+        'partner firm',
+        'proprietorship',
+        'llc',
+        'pvt ltd',
+        'other'
+      ),
+      allowNull: true,
+    },
+    user_company_website: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_company_phone: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    // Location Information
+    user_country_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    user_city_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    user_country_name: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_city_name: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    // Tax Information
+    user_tax_id_number: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_tax_certificate: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    // Legal Entity Information
+    user_legal_entity_name: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_legal_entity_city_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    user_legal_city_name: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_legal_country_name: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_legal_address: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+    },
+    user_legal_address_postcode: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_legal_contract_currency: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      defaultValue: "USD",
+    },
+    // Brand Information
+    user_brand_name: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_brand_logo: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    // Consent Information
+    user_consent_signed: {
+      type: DataTypes.BOOLEAN,
+      defaultValue: false,
+    },
+    user_consent_signed_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    user_consent_ip_address: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    user_consent_sign: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    // Account Status
+    user_account_status: {
+      type: DataTypes.ENUM('pending', 'requested', 'blocked', 'active'),
+      allowNull: false,
+      defaultValue: 'pending',
+    },
+    // Admin Verification
+    user_admin_verified: {
+      type: DataTypes.BOOLEAN,
+      defaultValue: false,
+    },
+    user_admin_verified_by: {
+      type: DataTypes.BIGINT,
+      allowNull: true,
+    },
+    user_admin_verified_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    // Parent Agent
+    user_parent_agent_id: {
+      type: DataTypes.BIGINT,
+      allowNull: true,
+    },
+    parent_agent_id: {
+      type: DataTypes.BIGINT,
+      allowNull: true,
+    },
+    // Login Information
+    user_last_login: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    user_failed_login_attempts: {
+      type: DataTypes.INTEGER,
+      defaultValue: 0,
+    },
+    user_locked_until: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    // Timestamps
     created_at: {
       type: DataTypes.DATE,
       allowNull: false,
@@ -65,8 +212,10 @@ const User = sequelize.define(
   },
   {
     tableName: "users",
-    timestamps: false, 
-    underscored: true, 
+    timestamps: true,  
+  
+  createdAt: 'created_at',  
+  updatedAt: 'updated_at' 
   }
 );
 

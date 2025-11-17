@@ -10,10 +10,10 @@ module.exports = {
      * await queryInterface.createTable('users', { id: Sequelize.INTEGER });
      */
 
-    await queryInterface.addColumn("bookings", "bo_luggage",{
-      type:Sequelize.TINYINT,
-      allowNull:true,
-      defaultValue:1
+    queryInterface.addColumn('wallet_transactions',"wat_currency",{
+      type: Sequelize.STRING,
+      allowNull: false,
+      defaultValue: "USD"
     })
   },
 
@@ -24,6 +24,6 @@ module.exports = {
      * Example:
      * await queryInterface.dropTable('users');
      */
-      await queryInterface.removeColumn('bookings', 'bo_luggage');
+        await queryInterface.removeColumn('wallet_transactions', 'wat_currency');
   }
 };

@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const User = require("../../models/users");
 const Joi = require("joi");
 const { encryptArray, decryptArray } = require("../../helpers/encoder.helper");
+const Wallet = require("../../models/wallet");
 
 
 
@@ -413,6 +414,16 @@ const verifyOTP = async (req, res) => {
       value.email,
       value.otp
     );
+
+
+    await Wallet.create({
+         wa_user_id:user.user_id,
+          wa_wt_id: 1,
+          wa_status: 0,
+    })
+
+
+
 
 
 
