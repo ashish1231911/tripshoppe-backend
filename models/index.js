@@ -16,12 +16,12 @@ const sequelize = new Sequelize(dbConfig.database ,
         host: dbConfig.host,
         port: dbConfig.port,
         dialect: dbConfig.dialect,
-        // dialectOptions: {
-        //     ssl: {
-        //       require: true, // Enforce SSL
-        //       rejectUnauthorized: true // Recommended for security
-        //     }
-        //   },
+        dialectOptions: {
+            ssl: {
+              require: true, // Enforce SSL
+              rejectUnauthorized: true // Recommended for security
+            }
+          },
         pool:{
             max:10,
             acquire:60000
