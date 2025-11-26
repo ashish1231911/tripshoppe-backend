@@ -79,64 +79,65 @@ const register = async (req, res) =>{
     }
 }
 
-const adminUserList = async(req, res,next) =>{
+const adminUserList = async(req, res, next) => {
     try {
-        
         const schema = Joi.object({
-                page: Joi.number().required(),
-      limit: Joi.number().required(),
-      search: Joi.string().allow("", null),
+            page: Joi.number().required(),
+            limit: Joi.number().required(),
+            search: Joi.string().allow("", null),
         });
-
-          const { error, value } = schema.validate(req.body, { abortEarly: false });
-    if (error) {
-      const errors = error.details.map((el) => el.message);
-      return res.status(422).json({
-        status: false,
-        message: "validation error",
-        data: errors,
-      });
-    }
-
-    
-    const whereClause = {};
-    if (value.search) {
-      whereClause.user_fname = {
-        [Op.like]: `%${value.search}%`,
-      };
-    }
-
-     const { count, rows } = await Users.findAndCountAll({
-      where: whereClause,
-      attributes: [
-        "user_id",
-        "user_fname",
-        "user_lname",
-        "user_email",
-        "user_role",
-      ],
-      include: [
-        {
-          model: AdminRole,
-          as: "userRole",
-          attributes: ["name","createdAt"],
-        },
-      ],
-      limit: value.limit,
-      offset: value.limit * (value.page - 1),
-    })
-
- return res.status(200).json({
-      status: true,
-      message: "Users fetched successfully!",
-      data: {
-        list: rows,
-        total: count,
-      },
-    });
-
+        
+        const { error, value } = schema.validate(req.body, { abortEarly: false });
+        if (error) {
+            const errors = error.details.map((el) => el.message);
+            return res.status(422).json({
+                status: false,
+                message: "validation error",
+                data: errors,
+            });
+        }
+        
+        // Add user_role filter for admin users
+        const whereClause = {
+            user_role: "admin"  // Filter for admin users only
+        };
+        
+        if (value.search) {
+            whereClause.user_fname = {
+                [Op.like]: `%${value.search}%`,
+            };
+        }
+        
+        const { count, rows } = await Users.findAndCountAll({
+            where: whereClause,
+            attributes: [
+                "user_id",
+                "user_fname",
+                "user_lname",
+                "user_email",
+                "user_role",
+            ],
+            include: [
+                {
+                    model: AdminRole,
+                    as: "role",  // Changed from "userRole" to "role" to match the model definition
+                    attributes: ["name", "createdAt"],
+                },
+            ],
+            limit: value.limit,
+            offset: value.limit * (value.page - 1),
+        });
+        
+        return res.status(200).json({
+            status: true,
+            message: "Admin users fetched successfully!",
+            data: {
+                list: rows,
+                total: count,
+            },
+        });
     } catch (error) {
-        next(error)
+        next(error);
     }
 }
 

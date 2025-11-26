@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 
+
 exports.authenticateToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -11,7 +12,10 @@ exports.authenticateToken = (req, res, next) => {
     });
   }
 
-  jwt.verify(token, process.env.JWT_SECRET, (err, user) => {
+
+  
+
+  jwt.verify(token, process.env.JWT_SECRET_ADMIN, (err, user) => {
     if (err) {
       return res.status(401).json({
         status: false,

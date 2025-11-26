@@ -26,11 +26,14 @@ client
 
 // Middlewares
 app.use(cors({
-  origin: ['http://localhost:3003', 'http://localhost:3001', 'https://www.operose.net.in'], 
+   origin: ['http://localhost:3003', 'http://localhost:3001', 'http://localhost:3000'], 
   credentials: true, 
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
+
+
+
 app.use(logger("dev"));
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, "public")));
@@ -86,8 +89,8 @@ app.use((err, req, res, next) => {
 sequelize.authenticate()
   .then(() => {
     console.log("Database connected successfully.");
-    app.listen(process.env.PORT || 3000, () => {
-      console.log(`Server running on port ${process.env.PORT || 3000}`);
+    app.listen(process.env.PORT || 5000, () => {
+      console.log(`Server running on port ${process.env.PORT || 5000}`);
     });
   })
   .catch(err => {

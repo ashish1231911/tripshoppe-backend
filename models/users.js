@@ -1,5 +1,6 @@
 const { DataTypes } = require("sequelize");
 const { sequelize } = require("./index");
+const AdminRole = require("./admin_roles");
 
 const User = sequelize.define(
   "User",
@@ -218,5 +219,12 @@ const User = sequelize.define(
   updatedAt: 'updated_at' 
   }
 );
+
+
+User.belongsTo(AdminRole, {
+  foreignKey: "user_role",
+  targetKey: "name",
+  as: "role"
+});
 
 module.exports = User;

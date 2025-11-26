@@ -226,7 +226,28 @@ const googleMapsService = require("../../services/googleMaps.service");
  };
 
 
+const getAgentsList = async (req, res, next) => {
+  try {
+    var list = await Users.findAll({
+      attributes:[
+        "user_id",
+        "user_fname",
+        "user_lname",
+        "user_company_name",
+        "user_legal_city_name"
+      ]
+    });
 
+    return res.status(200).json({
+      status:true,
+      message:"list fetched",
+      data:list
+    })
+
+  } catch (error) {
+    next(error)
+  }
+}
  
 
  const dashboardStats = async (req, res, next) => {
@@ -2477,5 +2498,6 @@ module.exports = {
   getAllCustomBookings,
   getCustomBookingDetails,
   assignEsimBooking,
-  updateTransferAmendmentRequest
+  updateTransferAmendmentRequest,
+  getAgentsList
 };

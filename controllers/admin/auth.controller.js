@@ -56,6 +56,8 @@ const login = async(req, res) => {
         return res.status(200).json({status:false, message:"Invalid Password" });
     }
 
+    
+
 
     const token = jwt.sign({user: user},process.env.JWT_SECRET,{
         expiresIn: value.remember_me == true ? "12h" : "1h",

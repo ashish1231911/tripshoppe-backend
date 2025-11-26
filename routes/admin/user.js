@@ -12,7 +12,7 @@ router.get("/documents", agentController.getAgentDocuments);
 // router.post("/update-agent-details", agentController.updateAgentDetails);
 // router.post("/update-account-status",agentController.updateAccountStatus);
 // router.post("/update-agent-commissions", agentController.updateAgentCommissions);
-// router.post("/recharge-wallet", agentController.rechargeWallet);
+router.post("/recharge-wallet", agentController.rechargeWallet);
 // router.post("/update-password", agentController.updatePassword);
 // router.post("/link-patner-agent", agentController.linkPatnerAgent);
 

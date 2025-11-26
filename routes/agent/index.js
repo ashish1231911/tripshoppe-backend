@@ -5,6 +5,7 @@ const bookingRouter = require("./booking");
 const rentalRouter = require("./rental")
 const panelBookingRouter = require("./panel/booking");
 const esimRouter =  require("./panel/esim");
+const dashboardRouter = require("./panel/dashboard")
 
 const hotelRouter = require("./hotel");
 const walletRouter = require("./wallet")
@@ -20,6 +21,7 @@ router.use("/panel/settings", settingsRouter);
 
 router.use("/hotels", hotelRouter)
 router.use("/wallet", walletRouter)
+router.use('/panel/dashboard', dashboardRouter)
 
 
 module.exports = router

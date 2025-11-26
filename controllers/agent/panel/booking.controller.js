@@ -15,6 +15,7 @@ const { HoursBeforeBooking, generateBookingId } = require("../../../helpers/book
 const { getCurrencySymbol } = require("../../../helpers/currency.helper");
 const bookingAgentService = require("../../../services/booking/bookingAgent.service");
 const Wallet = require("../../../models/wallet");
+const User = require("../../../models/users");
 
 
 const fetchPopularAirports = async (req, res, next) => {
@@ -267,8 +268,10 @@ const createBooking = async (req, res, next) => {
                 vehicle_name:quoteData.quote.vehicle?.ve_class,
                 max_passenger:quoteData.quote.vehicle?.ve_max_capacity,
                 max_luggage:quoteData.quote.vehicle?.ve_luggage_capacity,
-                adddons:addons || [],
-                addon_total_amount : totalAddonAmount
+                addons:addons || [],
+                addon_total_amount : totalAddonAmount,
+                vehicleData:quoteData.quote.vehicle,
+                duration:quoteData.routeDetails.duration
             },
             bo_comment:comments,
             bo_partner_ref_id:partner_ref_id
@@ -886,7 +889,7 @@ const updateBookingPayment = async (req, res, next) => {
       // Prepare booking data based on type
       const [firstName, ...lastNameParts] = bookingData.bo_guest_name.split(' ');
       const lastName = lastNameParts.join(' ') || '';
-      const bookingIdParts = bookingData.bo_booking_id.split('-');
+      const bookingIdParts = bookingData.bo_booking_id;
 
       const config = {
         headers: {
@@ -904,7 +907,7 @@ const updateBookingPayment = async (req, res, next) => {
             guest_name: bookingData.bo_guest_name,
             email: bookingData.bo_guest_email,
             phone: bookingData.bo_guest_phone,
-            plan_id: bookingIdParts.slice(2).join('-'),
+            plan_id: bookingData.bo_extra_info?.plan_product_id,
             agent_reference_id: bookingData.bo_partner_ref_id,
             coupon: bookingData.bo_coupon_code
           };
@@ -972,6 +975,9 @@ const updateBookingPayment = async (req, res, next) => {
             addons: bookingData.bo_extra_info?.addons || [],
             coupon: bookingData.bo_coupon_code || "",
           };
+
+
+          console.log("t", bookingDataOfTCreateBooking)
 
           const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/booking/create-booking`;
           // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/booking/create-booking`;
@@ -1486,6 +1492,119 @@ const bookingList = async (req, res, next) => {
 
 
 
+const voucherDetails = async(req, res, next) => {
+  try {
+
+    const schema = Joi.object({
+      booking_id:Joi.string().required(),
+    });
+
+     const { error, value } = schema.validate(req.body, { abortEarly: false });
+    if (error) {
+      var errors = [];
+      errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "validation error",
+        data: errors,
+      });
+    }
+
+    var booking = await Booking.findOne({
+      where:{
+        bo_booking_id : value.booking_id
+      }
+    });
+
+    const user = await User.findOne({
+      where:{
+        user_id:booking.bo_user_id
+      }
+    });
+
+
+    if(!booking){
+      return res.status(200).json({
+        status: false,
+        message: "Booking Not Found!",
+      }); 
+    }
+
+    var obj = null;
+
+
+    if(booking.bo_type == "transfer"){
+      var obj = {
+        heading:`Transfer - ${booking.bo_extra_info?.vehicle_name ?? "None"}`,
+        from: booking.bo_from,
+        to:booking.bo_destination,
+        passengers:booking.bo_passenger_count,
+        booking_id:booking.bo_booking_id,
+        luggage:booking.bo_luggage,
+                date_time: booking.bo_booking_date + " " + booking.bo_booking_time,
+               guest_name: booking.bo_guest_name,
+        guest_phone: booking.bo_guest_phone,
+        vehicle:booking.bo_extra_info?.vehicleData,
+        note:booking.bo_comment,
+         journey_type: booking.bo_journey_type,
+        return_date_time: booking.bo_return_date + " " + booking.bo_return_time,
+        type: booking.bo_type,
+        extra_info : booking.bo_extra_info,
+        addition_transfer_info: null,
+
+      }
+    }else if(booking.bo_type == "rental"){
+     var obj ={
+       heading:`Rental - ${booking.bo_extra_info?.vehicle_name ?? "None"}`,
+       from:booking.bo_from,
+       to:booking.bo_destination,
+       passengers:booking.bo_passenger_count,
+    date_time: booking.bo_booking_date + " " + booking.bo_booking_time,
+      guest_name: booking.bo_guest_name,
+          guest_phone: booking.bo_guest_phone,
+          booking_id: booking.bo_booking_id,
+           note:booking.bo_comment,
+         journey_type: booking.bo_journey_type,
+         duration:booking.bo_extra_info?.duration ?? "Full Day",
+         type: booking.bo_type
+     }
+    }else{
+         var obj = {
+    heading: `Booking - ${booking.bo_type ?? "Unknown"}`,
+    from: booking.bo_from,
+    to: booking.bo_destination,
+    date_time: booking.bo_booking_date + " " + booking.bo_booking_time,
+    guest_name: booking.bo_guest_name,
+    guest_phone: booking.bo_guest_phone,
+    booking_id: booking.bo_booking_id,
+    note: booking.bo_comment,
+    type: booking.bo_type,
+    extra_info: booking.bo_extra_info
+  }
+    }
+
+    obj = {
+      ...obj,
+      brand_name:user?.user_brand_name ??  null,
+      comp_logo:user?.user_brand_logo ?? null,
+      agent_email: user?.user_email ?? "",
+      agent_phone:user?.user_phone_no ?? "",
+      agent_city: user?.user_city_name ?? ""
+    }
+
+
+    return res.status(200).json({
+       status: true,
+      data: obj,
+    })
+    
+  } catch (error) {
+    next(error)
+  }
+}
+
+
+
 
 // Single module.exports at the end
 module.exports = {
@@ -1498,5 +1617,6 @@ module.exports = {
     bookingDetails,
     applyCoupon,
     bookingList,
-    updateBookingPayment
+    updateBookingPayment,
+    voucherDetails
 }

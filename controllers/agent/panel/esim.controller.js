@@ -253,7 +253,10 @@ const createBooking = async (req, res,next) => {
 
         const data = response1.data.data
 
-        const code = data.location_name.slice(0, 3).toUpperCase();
+        console.log("data",data)
+
+        const code = data.flag_region || data.location_name?.slice(0, 3).toUpperCase() || '';
+        console.log("code", code)
         const type =data.type
         
 
@@ -294,7 +297,7 @@ const createBooking = async (req, res,next) => {
 
   let booking = await Booking.create({
     bo_user_id: req.user.id,
-    bo_booking_id:"OPE-" + req.user.id + "-" + plan_id,
+    bo_booking_id:baseBookingId,
     bo_quotation_id: matchingPlan.plan_id,
     bo_child_id: 0,
     bo_vehicle_id: 0,
@@ -332,12 +335,7 @@ const createBooking = async (req, res,next) => {
       plan_currency_code: matchingPlan.plan_currency_code,
       plan_data_allowed: matchingPlan.plan_data_allowed,
       plan_duration: matchingPlan.plan_duration,
-            }
-           
-
-
-
-
+            }         
 
   })
 

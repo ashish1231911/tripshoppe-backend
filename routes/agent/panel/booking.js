@@ -12,7 +12,8 @@ router.post("/verify-payment",authMiddleware, bookingController.confirmPayment);
 router.post("/update-booking-payment", authMiddleware, bookingController.updateBookingPayment);
 router.post("/details",authMiddleware, bookingController.bookingDetails);
 router.post("/booking-list",authMiddleware, bookingController.bookingList);
-router.post("/applyCoupon", bookingController.applyCoupon)
+router.post("/applyCoupon",authMiddleware, bookingController.applyCoupon);
+router.post("/voucher-details",authMiddleware, bookingController.voucherDetails);
 
 
 
