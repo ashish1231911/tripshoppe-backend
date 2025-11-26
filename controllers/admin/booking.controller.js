@@ -13,6 +13,8 @@ const moment = require("moment");
 const Joi = require("joi");
 const { convertCurrency, getCurrencySymbol } = require("../../helpers/currency.helper");
 const googleMapsService = require("../../services/googleMaps.service");
+const User = require("../../models/users");
+const EsimBooking = require("../../models/EsimBooking");
 
 
 
@@ -815,26 +817,21 @@ const getBookingDetails = async (req, res, next) => {
         },
         include: [
           {
-            attributes: ["ag_id", "ag_first_name", "ag_last_name", "ag_company_name"],
-            model: Agent,
-            as: "agent",
+            attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
+            model: User,
+            as: "users",
             include: [
               {
-                model: Agent,
+                model: User,
                 as: "PartnerAgent",
-                attributes: ["ag_id", "ag_first_name", "ag_last_name", "ag_company_name"],
+                attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
               },
             ],
           },
           {
             model: EsimBooking,
             as: "esimBooking",
-            include: [
-              {
-                model: SimPlan,
-                as: "simPlan",
-              },
-            ],
+           
           }
         ],
       });
@@ -846,50 +843,52 @@ const getBookingDetails = async (req, res, next) => {
         },
         include: [
           {
-            attributes: ["ag_id", "ag_first_name", "ag_last_name", "ag_company_name"],
-            model: Agent,
-            as: "agent",
-            include: [
-              {
-                model: Agent,
-                as: "PartnerAgent",
-                attributes: ["ag_id", "ag_first_name", "ag_last_name", "ag_company_name"],
-              },
-            ],
-          }, {
-            attributes: ["op_id", "op_name", "op_company_name", "op_currency"],
-            model: Operator,
-            as: "operator",
-          },
-          {
-            attributes: ["bl_id", "bl_log_type", "bl_msg", "createdAt"],
-            model: BookingLogs,
-            as: "bookingLogs",
-            include: {
-              attributes: ["user_fname", "user_lname", "user_id"],
-              model: Users,
-              as: "user",
-            },
-          },
-          {
-            model: BookingsAddons,
-            as: "addons",
-            include: {
-              model: TransferServices,
-              as: "addon",
-            },
-          },
+            attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
+            model:User,
+            as: "users",
+            // include: [
+            //   {
+            //     model: User,
+            //     as: "PartnerAgent",
+            //     attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
+            //   },
+            // ],
+          }, 
+          
+          // {
+          //   attributes: ["op_id", "op_name", "op_company_name", "op_currency"],
+          //   model: Operator,
+          //   as: "operator",
+          // },
+          // {
+          //   attributes: ["bl_id", "bl_log_type", "bl_msg", "createdAt"],
+          //   model: BookingLogs,
+          //   as: "bookingLogs",
+          //   include: {
+          //     attributes: ["user_fname", "user_lname", "user_id"],
+          //     model: Users,
+          //     as: "user",
+          //   },
+          // },
+          // {
+          //   model: BookingsAddons,
+          //   as: "addons",
+          //   include: {
+          //     model: TransferServices,
+          //     as: "addon",
+          //   },
+          // },
         ],
       });
-      const ferryBooking = await FerryBooking.findOne({
-        where: {
-          bo_id: booking.bo_id,
-        },
-      });
+      // const ferryBooking = await FerryBooking.findOne({
+      //   where: {
+      //     bo_id: booking.bo_id,
+      //   },
+      // });
 
       booking = {
         ...booking.toJSON(),
-        ferryBooking,
+        // ferryBooking,
       };
     } else {
       booking = await Booking.findOne({
@@ -898,58 +897,58 @@ const getBookingDetails = async (req, res, next) => {
         },
         include: [
           {
-            attributes: ["ag_id", "ag_first_name", "ag_last_name", "ag_company_name"],
-            model: Agent,
-            as: "agent",
-            include: [
-              {
-                model: Agent,
-                as: "PartnerAgent",
-                attributes: ["ag_id", "ag_first_name", "ag_last_name", "ag_company_name"],
-              },
-            ],
+            attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
+            model: User,
+            as: "users",
+            // include: [
+            //   {
+            //     model: User,
+            //     as: "PartnerAgent",
+            //     attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
+            //   },
+            // ],
           },
-          {
-            attributes: ["ve_id", "ve_class", "ve_nick_name"],
-            model: Vehicle,
-            as: "vehicle",
-          },
-          {
-            attributes: [
-              ["ci_id", "id"],
-              ["ci_pretty_name", "name"],
-            ],
-            model: City,
-            as: "city",
-          },
-          {
-            attributes: ["op_id", "op_name", "op_company_name", "op_currency"],
-            model: Operator,
-            as: "operator",
-          },
-          {
-            attributes: ["bl_id", "bl_log_type", "bl_msg", "createdAt"],
-            model: BookingLogs,
-            as: "bookingLogs",
-            include: {
-              attributes: ["user_fname", "user_lname", "user_id"],
-              model: Users,
-              as: "user",
-            },
-          },
-          {
-            model: BookingsAddons,
-            as: "addons",
-            include: {
-              model: TransferServices,
-              as: "addon",
-            },
-          },
-          {
-            attributes: ["id", "amend_fields", "new_fare_currency", "new_fare", "status", "agent_status"],
-            model: TransfersAmendmentRequest,
-            as: "transferAmendmentRequests",
-          },
+          // {
+          //   attributes: ["ve_id", "ve_class", "ve_nick_name"],
+          //   model: Vehicle,
+          //   as: "vehicle",
+          // },
+          // {
+          //   attributes: [
+          //     ["ci_id", "id"],
+          //     ["ci_pretty_name", "name"],
+          //   ],
+          //   model: City,
+          //   as: "city",
+          // },
+          // {
+          //   attributes: ["op_id", "op_name", "op_company_name", "op_currency"],
+          //   model: Operator,
+          //   as: "operator",
+          // },
+          // {
+          //   attributes: ["bl_id", "bl_log_type", "bl_msg", "createdAt"],
+          //   model: BookingLogs,
+          //   as: "bookingLogs",
+          //   include: {
+          //     attributes: ["user_fname", "user_lname", "user_id"],
+          //     model: Users,
+          //     as: "user",
+          //   },
+          // },
+          // {
+          //   model: BookingsAddons,
+          //   as: "addons",
+          //   include: {
+          //     model: TransferServices,
+          //     as: "addon",
+          //   },
+          // },
+          // {
+          //   attributes: ["id", "amend_fields", "new_fare_currency", "new_fare", "status", "agent_status"],
+          //   model: TransfersAmendmentRequest,
+          //   as: "transferAmendmentRequests",
+          // },
 
         ],
       });

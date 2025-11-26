@@ -88,7 +88,7 @@ const DashboardStats = async (req, res, next) => {
 const getCurrencyCodes =  async(req, res, next) => {
     try {
         
-        const currencyCodes = await Currency.findALl({
+        const currencyCodes = await Currency.findAll({
             attributes:["cur_code"],
             where:{
                 cur_global:true

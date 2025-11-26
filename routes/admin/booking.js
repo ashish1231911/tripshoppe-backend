@@ -17,7 +17,7 @@ router.get("/agents-list", bookingController.getAgentsList);
 // router.get("/location-coordinates", bookingController.locationCoordinatesGoogle);
 // router.get("/rental-cities", bookingController.getCities);
 // router.post("/create-booking", bookingController.createBooking);
-// router.post("/get-booking-details", bookingController.getBookingDetails);
+router.post("/get-booking-details", bookingController.getBookingDetails);
 // router.post("/update-booking-details", bookingController.updateBooking);
 // router.get("/get-active-operator-list",bookingController.getActiveOperatorList);
 // router.post("/agent-bookings", bookingController.getBookingsByAgentId); 

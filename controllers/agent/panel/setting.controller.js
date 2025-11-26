@@ -181,6 +181,7 @@ const getCompanyDetails = async(req, res, next) => {
      company_type: user.user_company_type,
      company_phone:user.user_company_phone,
      city_id:user.user_city_id,
+     city_name: user.user_city_name,
      country_name: user.user_country_name,
      brand_name: user.user_brand_name,
      company_website:user.user_company_website,
@@ -209,7 +210,7 @@ const saveCompanyDetails = async (req, res, next) => {
       company_phone:Joi.string().optional().allow(null,""),
       city_id:Joi.number().required(),
       brand_name:Joi.string().optional().allow(null,""),
-      company_website: Joi.string().url().optional().allow(null,""),
+      company_website: Joi.string().uri().optional().allow(null,""),
       
     })
     
