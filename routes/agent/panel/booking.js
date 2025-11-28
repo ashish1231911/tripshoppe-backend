@@ -8,7 +8,7 @@ router.get("/fetch-popular-cities",authMiddleware, bookingController.fetchPopula
 router.post("/fetch-booking-addons",authMiddleware, bookingController.fetchBookingAddons);
 router.post("/create-booking",authMiddleware, bookingController.createBooking);
 router.post("/payment-checkout",authMiddleware, bookingController.PaymentCheckout);
-router.post("/verify-payment",authMiddleware, bookingController.confirmPayment);
+// router.post("/verify-payment",authMiddleware, bookingController.confirmPayment);
 router.post("/update-booking-payment", authMiddleware, bookingController.updateBookingPayment);
 router.post("/details",authMiddleware, bookingController.bookingDetails);
 router.post("/booking-list",authMiddleware, bookingController.bookingList);

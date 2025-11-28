@@ -4,6 +4,7 @@ const EsimBooking = require("../../../models/EsimBooking");
 const { encryptString } = require("../../../helpers/encoder.helper");
 const Joi = require("joi");
 const moment = require("moment");
+const { generateSessionKey, saveBookingSession } = require("../../../helpers/redis.helper");
 
 const getPopularDestinations = async (req, res, next) => {
   try {
@@ -293,69 +294,120 @@ const createBooking = async (req, res,next) => {
              const nextBookingId = lastBooking ? lastBooking.bo_id + 1 : 1;
              const baseBookingId = `OPE-${req.user.id}-${nextBookingId}`;
         
+ // ✅ Prepare booking data for Redis session
 
-
-  let booking = await Booking.create({
-    bo_user_id: req.user.id,
-    bo_booking_id:baseBookingId,
-    bo_quotation_id: matchingPlan.plan_id,
-    bo_child_id: 0,
-    bo_vehicle_id: 0,
-    bo_type: "esim",
-    bo_journey_type: "esim",
-    bo_city: "",
-    bo_duration: 0,
-    bo_location_type: "",
-    bo_booked_by: "agent",
-     bo_guest_name: guest_name,
-    bo_guest_email: email,
-    bo_guest_phone: phone,
-      bo_passenger_count: 1,
-      bo_adults: 1,
-      bo_child: 0,
-      cancellation_policy_id: 0,
+ const bookingSessionData = {
+     bo_user_id: req.user.id,
+            bo_booking_id: baseBookingId,
+            bo_quotation_id: matchingPlan.plan_id,
+            bo_child_id: 0,
+            bo_vehicle_id: 0,
+            bo_type: "esim",
+            bo_journey_type: "esim",
+            bo_city: "",
+            bo_duration: 0,
+            bo_location_type: "",
+            bo_booked_by: "agent",
+            cancellation_policy_id: 0,
             bo_currency: req.user.currency,
-             bo_booking_date:moment.utc(new Date()).format("YYYY-MM-DD"),  // Date as string
-            bo_booking_time: moment.utc(new Date()).format("HH:mm:ss"),  // Time as string
+            bo_passenger_count: 1,
+            bo_adults: 1,
+            bo_child: 0,
+            bo_booking_date: moment.utc(new Date()).format("YYYY-MM-DD"),
+            bo_booking_time: moment.utc(new Date()).format("HH:mm:ss"),
+            bo_from: data.plan_name,
+            bo_destination: "",
+            bo_fare: data.plan_price,
             bo_coupon_code: coupon,
-            bo_commission_amt: 0,
-            bo_parent_agent_commission_amt: 0,
-            bo_payment_status: 0,
-            bo_from:data.plan_name,
-            bo_fare:data.plan_price,
-            bo_destination:   "",
-            bo_partner_ref_id: agent_reference_id || null,
+            bo_guest_name: guest_name,
+            bo_guest_email: email,
+            bo_guest_phone: phone,
+            bo_partner_ref_id: agent_reference_id,
             bo_extra_info: {
-              plan_id:matchingPlan.plan_id,
-              plan_product_id:matchingPlan.plan_product_id,
-              plan_name:matchingPlan.plan_name,
-              plan_currency: matchingPlan.plan_currency,
-      plan_price: matchingPlan.plan_price,
-      plan_currency_symbol: matchingPlan.plan_currency_symbol,
-      plan_currency_code: matchingPlan.plan_currency_code,
-      plan_data_allowed: matchingPlan.plan_data_allowed,
-      plan_duration: matchingPlan.plan_duration,
-            }         
+                plan_id: matchingPlan.plan_id,
+                plan_product_id: matchingPlan.plan_product_id,
+                plan_name: matchingPlan.plan_name,
+                plan_currency: matchingPlan.plan_currency,
+                plan_price: matchingPlan.plan_price,
+                plan_currency_symbol: matchingPlan.plan_currency_symbol,
+                plan_currency_code: matchingPlan.plan_currency_code,
+                plan_data_allowed: matchingPlan.plan_data_allowed,
+                plan_duration: matchingPlan.plan_duration,
+                product_name: data.plan_name,
+                data_allowed: matchingPlan.plan_data_allowed,
+                supported_sim_type: "all"
+            },
+            session_created_at: new Date().toISOString()
+ }
 
-  })
+ const userId = req.user?.id
 
-   await booking.save();
+// ✅ Generate session key
+        const sessionKey = generateSessionKey(userId);
+
+        // ✅ Store in Redis with 1 hour expiry
+        await saveBookingSession(sessionKey, bookingSessionData, 3600);
+
+             console.log(`✅ eSIM Booking session saved to Redis: ${sessionKey}`);
+
+
+                  // ✅ Encrypt session key for frontend
+        const encodedURL = encryptString(sessionKey);
+
+  // let booking = await Booking.create({
+  //   bo_user_id: req.user.id,
+  //   bo_booking_id:baseBookingId,
+  //   bo_quotation_id: matchingPlan.plan_id,
+  //   bo_child_id: 0,
+  //   bo_vehicle_id: 0,
+  //   bo_type: "esim",
+  //   bo_journey_type: "esim",
+  //   bo_city: "",
+  //   bo_duration: 0,
+  //   bo_location_type: "",
+  //   bo_booked_by: "agent",
+  //    bo_guest_name: guest_name,
+  //   bo_guest_email: email,
+  //   bo_guest_phone: phone,
+  //     bo_passenger_count: 1,
+  //     bo_adults: 1,
+  //     bo_child: 0,
+  //     cancellation_policy_id: 0,
+  //           bo_currency: req.user.currency,
+  //            bo_booking_date:moment.utc(new Date()).format("YYYY-MM-DD"),  // Date as string
+  //           bo_booking_time: moment.utc(new Date()).format("HH:mm:ss"),  // Time as string
+  //           bo_coupon_code: coupon,
+  //           bo_commission_amt: 0,
+  //           bo_parent_agent_commission_amt: 0,
+  //           bo_payment_status: 0,
+  //           bo_from:data.plan_name,
+  //           bo_fare:data.plan_price,
+  //           bo_destination:   "",
+  //           bo_partner_ref_id: agent_reference_id || null,
+  //           bo_extra_info: {
+  //             plan_id:matchingPlan.plan_id,
+  //             plan_product_id:matchingPlan.plan_product_id,
+  //             plan_name:matchingPlan.plan_name,
+  //             plan_currency: matchingPlan.plan_currency,
+  //     plan_price: matchingPlan.plan_price,
+  //     plan_currency_symbol: matchingPlan.plan_currency_symbol,
+  //     plan_currency_code: matchingPlan.plan_currency_code,
+  //     plan_data_allowed: matchingPlan.plan_data_allowed,
+  //     plan_duration: matchingPlan.plan_duration,
+  //           }         
+
+  // })
+
+  //  await booking.save();
 
 
    
-   const encodedURL = encryptString(JSON.stringify([booking.bo_id]))
+  //  const encodedURL = encryptString(JSON.stringify([booking.bo_id]))
 
 
-   let esimBooking = await EsimBooking.create({
-    bo_id: booking.bo_id,
-    plan_id:matchingPlan.plan_id,
-    product_name:data.plan_name,
-    data_allowed:matchingPlan.plan_data_allowed,
-    supported_sim_type:  "all",
-    
-   })
+  
 
-   await esimBooking.save();
+  
 
 
 
@@ -365,7 +417,8 @@ const createBooking = async (req, res,next) => {
     message:"Booking created sucessfully",
     data: {
       encodedURL:encodedURL,
-      bookingId:booking.bo_booking_id
+      bookingId:baseBookingId,
+       session_expires_in: 3600 
     }
   })
 

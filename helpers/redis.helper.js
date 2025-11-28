@@ -60,8 +60,152 @@ const getExchangeRate = async (currencyCode) => {
   }
 };
 
+
+/**
+ * Save booking data to Redis session
+ * @param {string} sessionKey - Unique session key
+ * @param {object} bookingData - Booking data to store
+ * @param {number} expirySeconds - Session expiry time (default: 3600 = 1 hour)
+ */
+
+
+const saveBookingSession = async (sessionKey, bookingData, expirySeconds = 3600) =>{
+  try {
+    
+    await client.setEx(
+      sessionKey,
+      expirySeconds,
+       JSON.stringify(bookingData)
+    );
+console.log(`✅ Booking session saved: ${sessionKey}`);
+        return true;
+
+
+  } catch (error) {
+    console.error("Error saving booking session:", error);
+        throw error;
+  }
+}
+
+/**
+ * Get booking data from Redis session
+ * @param {string} sessionKey - Session key to retrieve
+ * @returns {object|null} - Booking data or null if not found
+ */
+
+
+const getBookingSession = async (sessionKey) => {
+  try {
+    const data= await client.get(sessionKey);
+     if (!data) {
+            console.log(`❌ Session not found or expired: ${sessionKey}`);
+            return null;
+        }
+console.log(`✅ Booking session retrieved: ${sessionKey}`);
+
+return JSON.parse(data);
+
+  } catch (error) {
+      console.error("Error getting booking session:", error);
+        throw error;
+  }
+}
+
+
+/**
+ * Delete booking session from Redis
+ * @param {string} sessionKey - Session key to delete
+ */
+
+const deleteBookingSession = async (sessionKey) =>{
+  try {
+    
+    await client.del(sessionKey);
+    console.log(`✅ Booking session deleted: ${sessionKey}`);
+        return true;
+  } catch (error) {
+    console.error("Error deleting booking session:", error);
+        throw error;
+  }
+}
+
+
+/**
+ * Update booking session (extend expiry or modify data)
+ * @param {string} sessionKey - Session key
+ * @param {object} bookingData - Updated booking data
+ * @param {number} expirySeconds - New expiry time
+ */
+
+const updateBookingSession = async (sessionKey, bookingData, expirySeconds = 3600) => {
+  try {
+    await client.setEx(
+      sessionKey,
+      expirySeconds,
+      JSON.stringify(bookingData)
+    )
+     console.log(`✅ Booking session updated: ${sessionKey}`);
+ return true;
+
+  } catch (error) {
+     console.error("Error updating booking session:", error);
+        throw error;
+  }
+}
+
+
+/**
+ * Check if booking session exists
+ * @param {string} sessionKey - Session key to check
+ * @returns {boolean} - True if exists, false otherwise
+ */
+
+const hasBookingSession = async (sessionKey) => {
+  try {
+    const exists = await client.exists(sessionKey);
+    return exists === 1;
+  } catch (error) {
+    console.error("Error checking booking session:", error);
+        return false;
+  }
+}
+
+/**
+ * Get remaining TTL (time to live) for a session
+ * @param {string} sessionKey - Session key
+ * @returns {number} - Remaining seconds, -1 if no expiry, -2 if doesn't exist
+ */
+
+const getSessionTTL = async (sessionKey) => {
+  try {
+     const ttl = await client.ttl(sessionKey);
+     return ttl;
+  } catch (error) {
+    console.error("Error getting session TTL:", error);
+        return -2;
+  }
+}
+
+/**
+ * Generate a unique session key for booking
+ * @param {number} userId - User ID
+ * @returns {string} - Unique session key
+ */
+
+const generateSessionKey = (userId) => {
+   return `booking_session:${userId}:${Date.now()}`;
+}
+
 module.exports = {
     client,
     getExchangeRate,
-    initExchangeRates
+    initExchangeRates,
+    // Booking session functions
+    saveBookingSession,
+    getBookingSession,
+    deleteBookingSession,
+    updateBookingSession,
+    hasBookingSession,
+    getSessionTTL,
+    generateSessionKey
 }

@@ -419,6 +419,7 @@ class HotelSessionStorage {
 
 
     async storePreBookingData(sessionId, hotelId, roomId, bookingObj) {
+        
         try {
 
 

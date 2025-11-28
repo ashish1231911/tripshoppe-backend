@@ -291,7 +291,7 @@ Booking.hasOne(EsimBooking, {
 
 Booking.belongsTo(User,{
   foreignKey:"bo_user_id",
-  sourceKey:"user_id",
+ targetKey: "user_id",
   as:"users"
 })
 

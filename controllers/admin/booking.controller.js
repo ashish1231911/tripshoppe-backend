@@ -820,13 +820,13 @@ const getBookingDetails = async (req, res, next) => {
             attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
             model: User,
             as: "users",
-            include: [
-              {
-                model: User,
-                as: "PartnerAgent",
-                attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
-              },
-            ],
+            // include: [
+            //   {
+            //     model: User,
+            //     as: "PartnerAgent",
+            //     attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
+            //   },
+            // ],
           },
           {
             model: EsimBooking,

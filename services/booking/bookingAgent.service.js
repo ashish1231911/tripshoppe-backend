@@ -10,6 +10,7 @@ const { HoursBeforeBooking } = require("../../helpers/booking.helper");
 const { convertCurrency, getCurrencySymbol } = require("../../helpers/currency.helper");
 const WalletTransaction = require("../../models/wallet_transaction");
 const { decryptString } = require("../../helpers/encoder.helper");
+const { getBookingSession } = require("../../helpers/redis.helper"); // ADD THIS IMPORT
 const { Op } = require("sequelize");
 const PaymentService = require("../payments/payment.service");
 const moment = require("moment");
@@ -154,7 +155,6 @@ class BookingAgentService extends BookingService {
     for (const booking of bookings) {
       console.log("Processing booking:", booking.bo_booking_id);
 
-
       var obj = {
         subject: "Your Operose Transfer: Booking Confirmation",
         name: user.user_fname + " " + user.user_lname ?? "",
@@ -199,7 +199,7 @@ class BookingAgentService extends BookingService {
   }
 
   async sendEsimConfirmationEmail(bookings, amount, transaction_id, mode) {
-     const user = await User.findOne({
+    const user = await User.findOne({
       where: {
         user_id: bookings[0].bo_user_id,
       },
@@ -261,8 +261,6 @@ class BookingAgentService extends BookingService {
       mode,
       transaction_id
     );
-
-
   }
 
   async cancelBooking(bookingId, userId, userName) {
@@ -607,6 +605,7 @@ class BookingAgentService extends BookingService {
     const response = {
       status: true,
       message: `Payment completed${type == "experience" ? " for experience bookings" : ""}!`,
+      payment_id: transaction.wat_id
     };
 
     console.log("=== processWalletPaymentCore END ===");
@@ -614,83 +613,113 @@ class BookingAgentService extends BookingService {
     return response;
   }
 
+  // ✅ UPDATED METHOD - Now works with Redis session data
   async updateBookingPayment(encodedURL, paymentMethod, userId, userCurrency, razorpay_order_id, razorpay_payment_id, razorpay_signature) {
     console.log("=== updateBookingPayment START ===");
     console.log("Payment Method:", paymentMethod);
+    console.log("Encoded URL (session key):", encodedURL);
 
-    var bookingIds = await decryptString(encodedURL);
-    console.log("Decrypted booking IDs:", bookingIds);
+    // ✅ Decrypt session key
+    const sessionKey = await decryptString(encodedURL);
+    console.log("Decrypted session key:", sessionKey);
 
-    try {
-      bookingIds = JSON.parse(bookingIds);
-      console.log("Successfully parsed booking IDs as JSON:", bookingIds);
-    } catch (error) {
-      console.log("Failed to parse as JSON, treating as string");
-      bookingIds = [bookingIds];
-      console.log("Booking IDs array:", bookingIds);
+    // ✅ Retrieve booking data from Redis
+    const bookingData = await getBookingSession(sessionKey);
+    console.log("Booking data from Redis:", bookingData ? "Found" : "Not found");
+
+    if (!bookingData) {
+      console.error("ERROR: Booking session not found in Redis");
+      throw new Error("Session expired. Please create booking again.");
     }
 
-    console.log("Fetching bookings from database...");
-    const bookings = await Booking.findAll({
-      where: { bo_id: { [Op.in]: bookingIds } },
-    });
+    // ✅ Calculate total amount from session data
+    console.log("Calculating total amount from session data...");
+    let totalAmount = parseFloat(bookingData.bo_fare);
+    console.log("Base fare:", totalAmount);
 
-    console.log("Bookings found:", bookings?.length);
-
-    if (!bookings || bookings.length === 0) {
-      console.error("ERROR: No bookings found for IDs:", bookingIds);
-      throw new Error("Booking not found!");
+    const addonAmount = bookingData.bo_extra_info?.addon_total_amount || 0;
+    if (addonAmount > 0) {
+      totalAmount += parseFloat(addonAmount);
+      console.log("Including addon amount:", addonAmount);
     }
 
-    console.log("Calculating total amount...");
-    const totalAmount = bookings.reduce((sum,booking)=>{
-      let bookingTotal = parseFloat(booking.bo_fare);
-      console.log("Base fare:", bookingTotal);
+    const discountAmount = bookingData.bo_discount_amount || 0;
+    if (discountAmount > 0) {
+      totalAmount -= parseFloat(discountAmount);
+      console.log("Subtracting discount amount:", discountAmount);
+    }
 
-      const addonAmount = booking.bo_extra_info?.addon_total_amount || 0;
-
-      if(addonAmount > 0) {
-        bookingTotal += parseFloat(addonAmount);
-        console.log("Including addon amount:", addonAmount);
-      }
-
-      const discountAmount = booking.bo_discount_amount || 0;
-      if(discountAmount > 0) {
-        bookingTotal -= parseFloat(discountAmount);
-        console.log("Subtracting discount amount:", discountAmount);
-      }
-
-       console.log("Booking total after addons/discount:", bookingTotal);
-    return sum + bookingTotal;
-    }, 0);
     console.log("Total Amount:", totalAmount);
-
-    const currency = bookings[0].bo_currency;
+    const currency = bookingData.bo_currency;
     console.log("Booking Currency:", currency);
 
+    // ✅ Process payment based on method
     if (paymentMethod === "wallet") {
       console.log("Processing as wallet payment...");
-      const result = await this.processWalletPayment(
-        bookings,
-        userId,
-        userCurrency,
-        totalAmount,
-        currency
-      );
-      console.log("=== updateBookingPayment END (Wallet) ===");
-      return result;
+      
+      // Verify wallet balance
+      const wallet = await Wallet.findOne({
+        where: { wa_user_id: userId }
+      });
+
+      if (!wallet) {
+        throw new Error("Wallet not found for user");
+      }
+
+      const paymentAmount = await convertCurrency(currency, userCurrency, totalAmount);
+      
+      if (paymentAmount > wallet.wa_amount_balance) {
+        throw new Error("Insufficient wallet balance");
+      }
+
+      // Deduct from wallet
+      wallet.wa_amount_balance -= paymentAmount;
+      await wallet.save();
+
+      // Create wallet transaction
+      const transaction = await WalletTransaction.create({
+        wat_wa_id: wallet.wa_id,
+        wat_amount: totalAmount,
+        wat_type: "debit",
+        wat_ref_id: bookingData.bo_booking_id,
+        wat_currency: currency,
+        wat_narration: `BOOKING_CREATED_${bookingData.bo_booking_id}`,
+      });
+
+      console.log("Wallet payment processed successfully");
+      return {
+        status: true,
+        payment_method: "wallet",
+        payment_id: transaction.wat_id,
+        message: "Payment completed!"
+      };
+
+    } else if (paymentMethod === "razorpay") {
+      console.log("Processing as Razorpay payment...");
+      
+      // Verify Razorpay signature
+      const crypto = require("crypto");
+      const generatedSignature = crypto
+        .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
+        .update(razorpay_order_id + "|" + razorpay_payment_id)
+        .digest("hex");
+
+      if (generatedSignature !== razorpay_signature) {
+        console.error("ERROR: Razorpay signature verification failed");
+        throw new Error("Payment verification failed. Invalid signature!");
+      }
+
+      console.log("Razorpay payment verified successfully");
+      return {
+        status: true,
+        payment_id: razorpay_payment_id,
+        order_id: razorpay_order_id,
+        message: "Payment verified successfully"
+      };
+
     } else {
-      console.log("Processing as online payment...");
-      const result = await this.processOnlinePayment(
-        paymentMethod,
-        bookings,
-        totalAmount,
-        razorpay_order_id,
-        razorpay_payment_id,
-        razorpay_signature
-      );
-      console.log("=== updateBookingPayment END (Online) ===");
-      return result;
+      console.error("ERROR: Unsupported payment method:", paymentMethod);
+      throw new Error("Unsupported payment method");
     }
   }
 
@@ -770,7 +799,6 @@ class BookingAgentService extends BookingService {
           );
           console.log("Booking payment status updated");
 
-          // Return success response
           return {
             status: true,
             message: "Payment verified successfully"

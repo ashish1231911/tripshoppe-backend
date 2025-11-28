@@ -285,8 +285,109 @@ const getHotelList = async (req, res, next) => {
 }
 
 
+const getHotelBookingDetails = async (req, res, next) =>{
+  try {
+    const schema = Joi.object({
+      bookingId: Joi.number().required()
+    })
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+    
+    if (error) {
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: error.details.map((el) => el.message),
+      });
+    }
+
+    const booking = await Booking.findOne({
+      where:{
+        bo_id:value.bookingId,
+        bo_type:"hotel",
+      },
+      include:[
+        {
+          model:HotelBooking,
+          as:"hotelBooking"
+        },
+        {
+          model:User,
+          as:"users",
+          attributes:[
+            "user_id",
+            "user_fname",
+            "user_lname",
+            "user_email",
+            "user_company_name"
+          ]
+        }
+      ]
+    });
+
+
+    if(!booking){
+      return res.status(404).json({
+        status: false,
+        message: "Booking not found or not a hotel booking",
+      })
+    }
+
+    console.log("Bookings", booking);
+
+     let hotel_booking = booking.hotelBooking;
+    let allow_booking_on_provider = false;
+    let expires_at = null;
+    let remaining_seconds = null;
+
+
+    if(hotel_booking){
+       let provider_booking = hotel_booking.hb_provider_booking_details;
+
+       if(provider_booking){
+        if(provider_booking.provider_booking_created  == false){
+          expires_at = provider_booking.pre_booking_session.expires_at;
+
+           if(expires_at){
+              const expirationTime = new Date(expires_at).getTime();
+              const currentTime = Date.now();
+              
+              // Check if not expired yet
+              if(currentTime < expirationTime){
+                allow_booking_on_provider = true;
+                // Calculate remaining seconds
+                remaining_seconds = Math.floor((expirationTime - currentTime) / 1000);
+              }
+            }
+
+            const bookingData = booking.toJSON();
+
+            return res.status(200).json({
+      status: true,
+      message: "Hotel booking details fetched successfully",
+      data: {
+        ...bookingData,
+        allow_booking_on_provider,
+        expires_at,
+        remaining_seconds
+      }
+    });
+
+        }
+       }
+    }
+
+
+  } catch (error) {
+    console.error("Error in getHotelBookingDetails:", e);
+    next(error);
+  }
+}
+
+
 module.exports = {
     getHotelBookingList,
     getHotelCityList,
-    getHotelList
+    getHotelList,
+    getHotelBookingDetails
 }

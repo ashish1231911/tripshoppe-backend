@@ -16,6 +16,7 @@ const { getCurrencySymbol } = require("../../../helpers/currency.helper");
 const bookingAgentService = require("../../../services/booking/bookingAgent.service");
 const Wallet = require("../../../models/wallet");
 const User = require("../../../models/users");
+const { generateSessionKey, saveBookingSession, getBookingSession, deleteBookingSession } = require("../../../helpers/redis.helper");
 
 
 const fetchPopularAirports = async (req, res, next) => {
@@ -125,121 +126,111 @@ const fetchBookingAddons = async(req, res, next) => {
 
 const createBooking = async (req, res, next) => {
     try {
-         const schema = Joi.object({
-      guest_details: Joi.object().keys({
-        first_name: Joi.string().required(),
-        last_name: Joi.string().required(),
-        email: Joi.string().required(),
-        phone: Joi.string().required(),
-      }),
-      quotation_id: Joi.string().required(),
-      quotation_child_id: Joi.string().required(),
-      comments: Joi.string().optional().allow("",null),
-      total_passenger: Joi.required(),
-      flight_number: Joi.string().optional().allow("",null),
-      partner_ref_id: Joi.string().allow("",null),
-      luggage: Joi.number().required(),
-      addons: Joi.array().items(Joi.number()).allow("", null),
-      coupon: Joi.string().allow("", null),
-    });
+        const schema = Joi.object({
+            guest_details: Joi.object().keys({
+                first_name: Joi.string().required(),
+                last_name: Joi.string().required(),
+                email: Joi.string().required(),
+                phone: Joi.string().required(),
+            }),
+            quotation_id: Joi.string().required(),
+            quotation_child_id: Joi.string().required(),
+            comments: Joi.string().optional().allow("", null),
+            total_passenger: Joi.required(),
+            flight_number: Joi.string().optional().allow("", null),
+            partner_ref_id: Joi.string().allow("", null),
+            luggage: Joi.number().required(),
+            addons: Joi.array().items(Joi.number()).allow("", null),
+            coupon: Joi.string().allow("", null),
+        });
 
-    const { error, value } = schema.validate(req.body, { abortEarly: false });
-    if (error) {
-      var errors = [];
-      errors = error.details.map((el) => el.message);
-      return res.status(422).json({
-        status: false,
-        message: "validation error",
-        data: errors,
-      });
-    }
+        const { error, value } = schema.validate(req.body, { abortEarly: false });
+        if (error) {
+            var errors = [];
+            errors = error.details.map((el) => el.message);
+            return res.status(422).json({
+                status: false,
+                message: "validation error",
+                data: errors,
+            });
+        }
 
-
-       const {
-      quotation_id,
-      quotation_child_id,
-      coupon,
-      total_passenger,
-      guest_details,
-      luggage,
-      flight_number,
-      partner_ref_id,
-      comments,
-      addons
-    } = value;
-     
+        const {
+            quotation_id,
+            quotation_child_id,
+            coupon,
+            total_passenger,
+            guest_details,
+            luggage,
+            flight_number,
+            partner_ref_id,
+            comments,
+            addons
+        } = value;
 
         const config = {
             headers: {
                 "x-api-key": process.env.LEAMIGO_API_KEY,
                 "Content-Type": "application/json"
             }
-        }
+        };
 
+        const userId = req.user?.id;
+        console.log("Booking session triggered by userId:", userId);
 
-        const userId = req.user?.id; // fallback check
-        console.log("Booking triggered by userId:", userId);
+        // Fetch quote details
+        const quote = await axios.get(
+            `https://api.leamigo.com/agent/booking/get-quote/${quotation_id}/${quotation_child_id}`,
+            config
+        );
 
-        const quote = await axios.get(`https://api.leamigo.com/agent/booking/get-quote/${quotation_id}/${quotation_child_id}`, config)
-        // const quote = await axios.get(`https://staging.leamigo.com/agent/booking/get-quote/${quotation_id}/${quotation_child_id}`, config)
-      
-          const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/booking/fetch-booking-addons`;
-          // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/booking/fetch-booking-addons`;
-        const fetchAddon =  await axios.post(
+        // Fetch addons
+        const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/booking/fetch-booking-addons`;
+        const fetchAddon = await axios.post(
             LEAMIGO_ENDPOINT,
             { quotation_id },
             config
-        )
-
+        );
 
         let fAddons = fetchAddon.data.data || [];
-
         let totalAddonAmount = 0;
 
-
-        if(addons && addons.length > 0){
-          for(const addonId of addons){
-
-            const foundAddon = fAddons.find(addon => addon.id === addonId);
-             if (!foundAddon) {
+        // Validate and calculate addon amounts
+        if (addons && addons.length > 0) {
+            for (const addonId of addons) {
+                const foundAddon = fAddons.find(addon => addon.id === addonId);
+                if (!foundAddon) {
                     return res.status(400).json({
                         status: false,
                         message: `Invalid addon ID: ${addonId}. Addon not found.`
                     });
                 }
-                 totalAddonAmount += parseFloat(foundAddon.amount);
-          }
+                totalAddonAmount += parseFloat(foundAddon.amount);
+            }
         }
 
+        const quoteData = quote.data.data;
+        console.log("quoteData", quoteData.routeDetails);
 
+        // Generate temporary booking ID for session
+        const lastBooking = await Booking.findOne({
+            attributes: ["bo_id"],
+            order: [["bo_id", "DESC"]],
+        });
 
-        const quoteData = quote.data.data
+        const nextBookingId = lastBooking ? lastBooking.bo_id + 1 : 1;
+        const baseBookingId = `OPE-${userId}-${nextBookingId}`;
 
-        console.log("quoteData", quoteData.routeDetails)
+        const isReturnJourney = quoteData.routeDetails.return_date === "return";
+        const isRental = quoteData.routeDetails.journey_type === "rental";
 
-       // Generate booking ID
-    const lastBooking = await Booking.findOne({
-      attributes: ["bo_id"],
-      order: [["bo_id", "DESC"]],
-    });
+        let date = moment.utc(quoteData.routeDetails.pickup_date).format("YYYY-MM-DD");
+        let time = moment.utc(quoteData.routeDetails.pickup_date).format("HH:mm:ss");
 
-     const nextBookingId = lastBooking ? lastBooking.bo_id + 1 : 1;
-              const baseBookingId = `OPE-${userId}-${nextBookingId}`;
-
-       const isReturnJourney = quoteData.routeDetails.return_date === "return"
-    
-       const isRental = quoteData.routeDetails.journey_type === "rental"
-    
-    
-       let date = moment.utc(quoteData.routeDetails.pickup_date).format("YYYY-MM-DD");
-       let time = moment.utc(quoteData.routeDetails.pickup_date).format("HH:mm:ss");
-   
-         
-
-
-        let booking = await Booking.create({
-            bo_user_id: req.user.id,
-            bo_booking_id:`${baseBookingId}`,
+        // ✅ Prepare booking data for Redis session
+        const bookingSessionData = {
+            bo_user_id: userId,
+            bo_booking_id: baseBookingId,
             bo_quotation_id: quotation_id,
             bo_child_id: quotation_child_id,
             bo_vehicle_id: quoteData.quote.vehicle?.ve_id,
@@ -250,57 +241,64 @@ const createBooking = async (req, res, next) => {
             bo_location_type: quoteData.routeDetails.location_type,
             cancellation_policy_id: quoteData.cancellation_policy_id ?? 0,
             bo_currency: quoteData.currency,
-            bo_passenger_count:total_passenger,
+            bo_passenger_count: total_passenger,
             bo_booking_date: date,
-            bo_booking_time:time,
+            bo_booking_time: time,
             bo_from: quoteData.routeDetails.from,
             bo_destination: isRental ? quoteData.routeDetails.pickup : quoteData.routeDetails.to,
             bo_fare: quoteData.quote.fare,
             bo_coupon_code: coupon,
-            bo_guest_name:guest_details.first_name + " " + guest_details.last_name,
-            bo_guest_email:guest_details.email,
-            bo_guest_phone:guest_details.phone,
-            bo_luggage:luggage,
-            bo_extra_info:{
-                flight_number:flight_number,
+         
+            bo_guest_name: guest_details.first_name + " " + guest_details.last_name,
+            bo_guest_email: guest_details.email,
+            bo_guest_phone: guest_details.phone,
+            bo_luggage: luggage,
+            bo_extra_info: {
+                flight_number: flight_number,
                 pickup_point: isRental ? quoteData.routeDetails.pickup : quoteData.routeDetails.to,
                 city: quoteData.routeDetails.from,
-                vehicle_name:quoteData.quote.vehicle?.ve_class,
-                max_passenger:quoteData.quote.vehicle?.ve_max_capacity,
-                max_luggage:quoteData.quote.vehicle?.ve_luggage_capacity,
-                addons:addons || [],
-                addon_total_amount : totalAddonAmount,
-                vehicleData:quoteData.quote.vehicle,
-                duration:quoteData.routeDetails.duration
+                vehicle_name: quoteData.quote.vehicle?.ve_class,
+                max_passenger: quoteData.quote.vehicle?.ve_max_capacity,
+                max_luggage: quoteData.quote.vehicle?.ve_luggage_capacity,
+                addons: addons || [],
+                addon_total_amount: totalAddonAmount,
+                vehicleData: quoteData.quote.vehicle,
+                duration: quoteData.routeDetails.duration
             },
-            bo_comment:comments,
-            bo_partner_ref_id:partner_ref_id
+            bo_comment: comments,
+            bo_partner_ref_id: partner_ref_id,
+            session_created_at: new Date().toISOString()
+        };
 
-        });
+        // ✅ Generate session key
+        const sessionKey = generateSessionKey(userId);
 
-        await booking.save();
+        // ✅ Store in Redis with 1 hour expiry
+        await saveBookingSession(sessionKey, bookingSessionData, 3600);
 
-        
-         const booking_id = baseBookingId
-         const url = encryptString(JSON.stringify([booking.bo_id]))
-        
+        console.log(`✅ Booking session saved to Redis: ${sessionKey}`);
+
+        // ✅ Encrypt session key for frontend
+        const encodedURL = encryptString(sessionKey);
+
         return res.status(201).json({
             status: true,
-            message: "Booking created ",
+            message: "Booking session created. Proceed to payment.",
             data: {
-               booking_id : booking_id, 
-                encodedURL: url,
-                
+                booking_id: baseBookingId,
+                encodedURL: encodedURL,
+                session_expires_in: 3600 // seconds
             }
-        })
+        });
+
     } catch (error) {
         console.error(
-            "Error fetching quote from Leamigo:",
+            "Error creating booking session:",
             error.response?.data || error.message
         );
         return res.status(500).json({
             status: false,
-            message: "Failed to fetch quote from Leamigo",
+            message: "Failed to create booking session",
             error: error.response?.data || error.message,
         });
     }
@@ -313,751 +311,483 @@ const activeGateways = ["wallet", "razorpay"];
 var allowedGateways = ["wallet"];
 
 const PaymentCheckout = async (req, res, next) => {
-  try {
-    // validate data
-    const schema = Joi.object({
-      encodedURL: Joi.string().required(),
-    });
-
-    const { error, value } = schema.validate(req.body, {
-      abortEarly: false,
-    });
-
-    if (error) {
-      const errors = error.details.map((el) => el.message);
-      return res.status(422).json({
-        status: false,
-        message: "validation error",
-        data: errors,
-      });
-    }
-
-    const { encodedURL } = value;
-
-    let booking_ids = await decryptString(encodedURL);
-
     try {
-      booking_ids = JSON.parse(booking_ids);
-    } catch (err) {
-      booking_ids = [booking_ids];
-    }
+        const schema = Joi.object({
+            encodedURL: Joi.string().required(),
+        });
 
-    const Bookings = await Booking.findAll({
-      where: {
-        bo_id: {
-          [Op.in]: booking_ids,
-        },
-        bo_payment_status: 0,
-        bo_user_id: req.user.id,
-      },
-    });
+        const { error, value } = schema.validate(req.body, {
+            abortEarly: false,
+        });
 
-    if (!Bookings || Bookings.length === 0) {
-      return res.status(200).json({
-        status: false,
-        message: "No Booking Found!",
-      });
-    }
-
-    // calculate total fare
-    let priceSum = 0;
-    let discountAmount = 0;
-    let coupons = { couponApplied: false };
-
-    // pick first booking (assuming 1 booking ticket)
-    const booking = Bookings[0];
-
-
-     // ✅ Store original fare before any modifications
-    const originalFare = +booking.bo_fare;
-
-
-    priceSum = originalFare;
-
-    const addons = booking.bo_extra_info?.adddons || [];
-    const addonAmount = booking.bo_extra_info?.addon_total_amount || 0;
-
-
-  if (addons && addonAmount > 0) {
-      priceSum += addonAmount;
-
-      booking.bo_fare = priceSum;
-      await booking.save();
-
-       console.log("✅ Updated bo_fare in database:", {
-        original: originalFare,
-        addon: addonAmount,
-        new_bo_fare: priceSum
-      });
-
-    }
-   
-
-    const bookingCurrency = booking.bo_currency;
-
-
-     // ✅ Calculate discount BEFORE creating payment
-    if (booking.bo_coupon_code) {
-      discountAmount += booking.bo_discount_amount;
-    }
-
-    if (discountAmount > 0) {
-      coupons.couponApplied = true;
-      coupons.code = booking.bo_coupon_code;
-      coupons.discountAmount = discountAmount;
-      // ✅ Apply discount to priceSum
-      priceSum -= discountAmount;
-    }
-
-    // Ensure priceSum is never negative
-    if (priceSum < 0) {
-      priceSum = 0;
-    }
-
-    const ticket = {
-      booking_id: booking.bo_booking_id,
-      booking_type: booking.bo_type,
-      journey_type: booking.bo_journey_type,
-      from: booking.bo_from,
-      to: booking.bo_destination,
-      passengers: booking.bo_passenger_count,
-      booking_date: booking.bo_booking_date,
-      booking_time: booking.bo_booking_time,
-      full_amount: originalFare, // ✅ Original base fare (before addons)
-      addon_amount: addonAmount, // ✅ Addon amount
-      fare_with_addons: booking.bo_fare, // ✅ Updated bo_fare (base + addons)
-      discount_amount: discountAmount, // ✅ Discount applied
-      total_amount: priceSum,
-      currency: bookingCurrency,
-    };
-
-   
-
-    var wallet_data = {
-      amount:0,
-      currency:"USD",
-      remaining_amount: 0,
-    }
-
-
-    if(activeGateways.includes("wallet")){
-      var wallet_details = await Wallet.findOne({
-        where:{
-          wa_user_id : req.user.id
+        if (error) {
+            const errors = error.details.map((el) => el.message);
+            return res.status(422).json({
+                status: false,
+                message: "validation error",
+                data: errors,
+            });
         }
-      });
+
+        const { encodedURL } = value;
+
+        // ✅ Decrypt session key
+        const sessionKey = await decryptString(encodedURL);
+
+        // ✅ Retrieve booking data from Redis
+        const bookingData = await getBookingSession(sessionKey);
+      
+        
+       
 
 
-      if(wallet_details){
-        wallet_data.amount = wallet_details.wa_amount_balance;
-        wallet_data.currency = req.user.currency;
-        wallet_data.remaining_amount = wallet_details.wa_amount_balance - priceSum;
-      }
 
-    }
 
-    const booking_currency = booking.bo_currency;
+        if (!bookingData) {
+            return res.status(400).json({
+                status: false,
+                message: "Session expired or invalid. Please create booking again.",
+            });
+        }
 
-    let payment_details = {};
-    
+        // Verify user owns this session
+        if (bookingData.bo_user_id !== req.user.id) {
+            return res.status(403).json({
+                status: false,
+                message: "Unauthorized access to booking session",
+            });
+        }
 
-    if (activeGateways.includes("razorpay")) {
-      try {
-        // Create a short receipt ID (max 40 characters)
-        const shortReceipt = booking.bo_booking_id
-          ? `OPE_${booking.bo_booking_id}`.substring(0, 40)
-          : `OPE_${Date.now()}`.substring(0, 40);
+        // Calculate pricing
+        const originalFare = +bookingData.bo_fare;
+        const addonAmount = bookingData.bo_extra_info?.addon_total_amount || 0;
+        let priceSum = originalFare + addonAmount;
+        let discountAmount = bookingData.bo_discount_amount || 0;
+        let coupons = { couponApplied: false };
 
-        const paymentResult = await PaymentService.processPayment(
-          "razorpay",
-          shortReceipt,
-          priceSum,
-          booking_currency
-        );
+        // Apply coupon if exists
+        if (bookingData.bo_coupon_code && discountAmount > 0) {
+            coupons.couponApplied = true;
+            coupons.code = bookingData.bo_coupon_code;
+            coupons.discountAmount = discountAmount;
+            priceSum -= discountAmount;
+        }
 
-        console.log("Payment result", paymentResult);
-        payment_details = {
-          razorpay: {
-            order_id: paymentResult.id,
-            amount: paymentResult.amount,
-            currency: paymentResult.currency || booking_currency,
-          },
+        if (priceSum < 0) {
+            priceSum = 0;
+        }
+
+        const bookingCurrency = bookingData.bo_currency;
+
+        const ticket = {
+            booking_id: bookingData.bo_booking_id,
+            booking_type: bookingData.bo_type,
+            journey_type: bookingData.bo_journey_type,
+            from: bookingData.bo_from,
+            to: bookingData.bo_destination,
+            passengers: bookingData.bo_passenger_count,
+            booking_date: bookingData.bo_booking_date,
+            booking_time: bookingData.bo_booking_time,
+            full_amount: originalFare,
+            addon_amount: addonAmount,
+            fare_with_addons: originalFare + addonAmount,
+            discount_amount: discountAmount,
+            total_amount: priceSum,
+            currency: bookingCurrency,
         };
 
+        // Wallet data
+        var wallet_data = {
+            amount: 0,
+            currency: "USD",
+            remaining_amount: 0,
+        };
 
-        allowedGateways.push("razorpay");
-      } 
-      catch (paymentError) {
-        console.error("Error creating Razorpay payment:", paymentError);
-        return res.status(500).json({
-          status: false,
-          message: "Failed to create payment session",
-          error: paymentError.message,
+        if (activeGateways.includes("wallet")) {
+            var wallet_details = await Wallet.findOne({
+                where: {
+                    wa_user_id: req.user.id
+                }
+            });
+
+            if (wallet_details) {
+                wallet_data.amount = wallet_details.wa_amount_balance;
+                wallet_data.currency = req.user.currency;
+                wallet_data.remaining_amount = wallet_details.wa_amount_balance - priceSum;
+            }
+        }
+
+        let payment_details = {};
+
+        if (activeGateways.includes("razorpay")) {
+            try {
+                const shortReceipt = `OPE_${bookingData.bo_booking_id}`.substring(0, 40);
+
+                const paymentResult = await PaymentService.processPayment(
+                    "razorpay",
+                    shortReceipt,
+                    priceSum,
+                    bookingCurrency
+                );
+
+                console.log("Payment result", paymentResult);
+                payment_details = {
+                    razorpay: {
+                        order_id: paymentResult.id,
+                        amount: paymentResult.amount,
+                        currency: paymentResult.currency || bookingCurrency,
+                    },
+                };
+
+                allowedGateways.push("razorpay");
+            } catch (paymentError) {
+                console.error("Error creating Razorpay payment:", paymentError);
+                return res.status(500).json({
+                    status: false,
+                    message: "Failed to create payment session",
+                    error: paymentError.message,
+                });
+            }
+        }
+
+        const res_data = {
+            encodedURL,
+            active_payment_gateways: allowedGateways,
+            fare: priceSum,
+            currency: bookingCurrency,
+            coupon: coupons,
+            payment_details,
+            type: "booking",
+            booking: ticket,
+            wallet_data
+        };
+
+        return res.status(200).json({
+            status: true,
+            message: "Payment session created!",
+            data: res_data,
         });
-      }
+
+    } catch (e) {
+        next(e);
     }
-
-    // prepare response
-    const res_data = {
-      encodedURL,
-      active_payment_gateways: activeGateways,
-      fare: priceSum,
-      currency: booking_currency,
-      coupon: coupons,
-      payment_details,
-      type: "booking",
-      booking: ticket, // ✅ single booking object
-      wallet_data
-    };
-
-    return res.status(200).json({
-      status: true,
-      message: "Booking Created!",
-      data: res_data,
-    });
-  } catch (e) {
-    next(e);
-  }
 };
 
 
 
 
 
-const confirmPayment = async (req, res, next) => {
-  try {
-    // Validate request body
-    const schema = Joi.object({
-      encodedURL: Joi.string().required(),
-      payment_method: Joi.string().valid("wallet", "razorpay").required(),
-      // Add Razorpay verification fields
-     razorpay_order_id: Joi.string().when('payment_method', {
-             is: 'razorpay',
-             then: Joi.required(),
-             otherwise: Joi.forbidden()
-           }),
-           razorpay_payment_id: Joi.string().when('payment_method', {
-             is: 'razorpay',
-             then: Joi.required(),
-             otherwise: Joi.forbidden()
-           }),
-           razorpay_signature: Joi.string().when('payment_method', {
-             is: 'razorpay',
-             then: Joi.required(),
-             otherwise: Joi.forbidden()
-           }),
-    });
-
-    const { error, value } = schema.validate(req.body, { abortEarly: false });
-
-    if (error) {
-      const errors = error.details.map((el) => el.message);
-      return res.status(422).json({
-        status: false,
-        message: "Validation error",
-        data: errors,
-      });
-    }
-
-    const { encodedURL } = value;
-
-    let booking_ids = await decryptString(encodedURL);
-
-    try {
-      booking_ids = JSON.parse(booking_ids);
-    } catch (err) {
-      booking_ids = [booking_ids];
-    }
-
-    const booking = await Booking.findOne({
-      where: {
-        bo_user_id: req.user.id,
-        bo_id: booking_ids
-      }
-    });
-
-    if (!booking) {
-      return res.status(404).json({
-        status: false,
-        message: "Booking not found!",
-      });
-    }
-
-    const bookingData = booking.dataValues;
-
-    const [firstName, ...lastNameParts] = bookingData.bo_guest_name.split(' ');
-    const lastName = lastNameParts.join(' ') || '';
-
-
-const bookingIdParts = bookingData.bo_booking_id.split('-');
-
-
-
-const bookingDataEsimCreate = {
-    guest_name : bookingData.bo_guest_name,
-    email:bookingData.bo_guest_email,
-    phone:bookingData.bo_guest_phone,
-      plan_id:bookingIdParts.slice(2).join('-'),
-    agent_reference_id:bookingData.bo_partner_ref_id,
-     coupon:bookingData.bo_coupon_code
-
-}
-
-
-
-
-    const bookingDataOfTCreateBooking = {
-      guest_details: {
-        first_name: firstName,
-        last_name: lastName,
-        email: bookingData.bo_guest_email,
-        phone: bookingData.bo_guest_phone
-      },
-      quotation_id: bookingData.bo_quotation_id,
-      quotation_child_id: bookingData.bo_child_id,
-      comments: bookingData.bo_comment || "",
-      total_passenger: bookingData.bo_passenger_count,
-      flight_number: bookingData.bo_extra_info?.flight_number || "",
-      partner_ref_id: bookingData.bo_partner_ref_id || "",
-      luggage: bookingData.bo_luggage,
-      addons: bookingData.bo_extra_info?.addons || [],
-      coupon: bookingData.bo_coupon_code || "",
-    };
-
-
-
-    //   // Handle wallet payment separately
-    // if (bookingData.bo_payment_gateway === "wallet") {
-    //   return res.status(200).json({
-    //     status: true,
-    //   });
-    // }
-
-    // // Verify Razorpay payment
-    // if (bookingData.bo_payment_gateway !== "razorpay") {
-    //   return res.status(400).json({
-    //     status: false,
-    //     message: "Invalid payment gateway",
-    //   });
-    // }
-
-
-     // Process payment based on method
-    let paymentProcessed = false;
-    let walletTransaction = null;
-    let walletData = null;
-    let originalWalletBalance = null;
-
-
-    if(value.payment_method === "wallet"){
-      walletData = await Wallet.findOne({
-        where:{
-          wa_user_id : req.user.id
-        },
-         transaction: t,
-      })
-      if(!walletData){
-         await t.rollback();
-        return res.status(400).json({
-          status: false,
-          message: "Wallet not found",
-        });
-      }
-
-// Store original balance for potential rollback
-      originalWalletBalance = parseFloat(walletData.wa_amount_balance);
-
-
-
-
-    }
-    
-    try {
-      const verificationData = {
-        orderId: value.razorpay_order_id,
-        paymentId: value.razorpay_payment_id,
-        signature: value.razorpay_signature
-      };
-
-      paymentVerified = await PaymentService.verifyPayment(
-        "razorpay",
-        verificationData
-      );
-
-      if (!paymentVerified) {
-        return res.status(400).json({
-          status: false,
-          message: "Payment signature verification failed",
-        });
-      }
-
-      paymentProcessed = true;
-
-    } catch (verificationError) {
-      console.error("Razorpay payment verification error:", verificationError);
-      return res.status(500).json({
-        status: false,
-        message: "Payment verification failed",
-        error: verificationError.message
-      });
-    }
-
-    if (!paymentProcessed) {
-      return res.status(400).json({
-        status: false,
-        message: "Payment processing failed",
-      });
-    }
-
-    // Check if payment is verified
-   if (paymentVerified === "PAYMENT_SUCCESS" || paymentVerified === true) {
-      
-      // Update booking payment status
-      booking.bo_payment_status = 1;
-      await booking.save();
-
-      const config = {
-        headers: {
-          "x-api-key": process.env.LEAMIGO_API_KEY,
-          "Content-Type": "application/json"
-        }
-      };
-    
-
-      // if(bookingData.bo_type === "transfer"){
-      //   const emailConfirm = await bookingAgentService.sendBookingConfirmationEmail()  
-      // }
-
-
-
-      // Now call Leamigo API to create booking
-      try {
-
-        // Check booking type and call appropriate endpoint
-        if (bookingData.bo_type === "esim") {
-          const LEAMIGO_ENDPOINT_ESIM = `https://api.leamigo.com/agent/panel/esim/create-booking`;
-          // const LEAMIGO_ENDPOINT_ESIM = `https://staging.leamigo.com/agent/panel/esim/create-booking`;
-          
-          const responseEsim = await axios.post(
-            LEAMIGO_ENDPOINT_ESIM,
-            bookingDataEsimCreate,
-            config
-          );
-
-          return res.status(200).json({
-            status: true,
-            message: "Payment confirmed and eSIM booking created successfully in Leamigo",
-            booking_type: "esim",
-            data: responseEsim.data
-          });
-
-        } else if (bookingData.bo_type === "transfer" || bookingData.bo_type === "rental") {
-          const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/booking/create-booking`;
-          // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/booking/create-booking`;
-
-          const response = await axios.post(
-            LEAMIGO_ENDPOINT,
-            bookingDataOfTCreateBooking,
-            config
-          );
-
-          return res.status(200).json({
-            status: true,
-            message: "Payment confirmed and transfer booking created successfully in Leamigo",
-            booking_type: "transfer",
-            data: response.data
-          });
-
-        } else {
-          // Handle unknown booking types
-          return res.status(400).json({
-            status: false,
-            message: `Unknown booking type: ${bookingData.bo_type}`,
-          });
-        }
-
-      } catch (leamigoError) {
-        console.error("Leamigo API error:", leamigoError);
-        
-        // Payment was successful but Leamigo booking failed
-        return res.status(500).json({
-          status: false,
-          message: "Payment confirmed but booking creation failed in Leamigo. Please contact support.",
-          error: leamigoError.response?.data || leamigoError.message
-        });
-      }
-    } else {
-      return res.status(400).json({
-        status: false,
-        message: "Payment verification failed. Please try again!",
-      });
-    }
-
-  } catch (err) {
-    console.error("Error in confirmPayment:", err);
-    return res.status(500).json({
-      status: false,
-      message: "Internal server error",
-      error: err.message
-    });
-  }
-};
 
 const updateBookingPayment = async (req, res, next) => {
-  try {
-    const schema = Joi.object({
-      encodedURL: Joi.string().required(),
-      paymentMethod: Joi.string().required(),  
-      razorpay_order_id: Joi.string().when('paymentMethod', {
-        is: 'razorpay',
-        then: Joi.required(),
-        otherwise: Joi.optional()
-      }),
-      razorpay_payment_id: Joi.string().when('paymentMethod', {
-        is: 'razorpay',
-        then: Joi.required(),
-        otherwise: Joi.optional()
-      }),
-      razorpay_signature: Joi.string().when('paymentMethod', {
-        is: 'razorpay',
-        then: Joi.required(),
-        otherwise: Joi.optional()
-      })
-    });
-
-    const { error, value } = schema.validate(req.body, { abortEarly: false });
-    if (error) {
-      var errors = [];
-      errors = error.details.map((el) => el.message);
-      return res.status(422).json({
-        status: false,
-        message: "validation error",
-        data: errors,
-      });
-    }
-
-    console.log("userid", req.user.id);
-
-    const { encodedURL } = value;
-
-    let booking_ids = await decryptString(encodedURL);
-
     try {
-      booking_ids = JSON.parse(booking_ids);
-    } catch (err) {
-      booking_ids = [booking_ids];
-    }
-
-    const booking = await Booking.findOne({
-      where: {
-        bo_user_id: req.user.id,
-        bo_id: booking_ids
-      }
-    });
-
-    if (!booking) {
-      return res.status(404).json({
-        status: false,
-        message: "Booking not found!",
-      });
-    }
-
-    
-
-    // Process payment first
-    console.log("Processing payment...");
-    var paymentResponse = await bookingAgentService.updateBookingPayment(
-      value.encodedURL,
-      value.paymentMethod,
-      req.user.id,
-      req.user.currency,
-      value.razorpay_order_id,
-      value.razorpay_payment_id,
-      value.razorpay_signature,
-    );
-
-    console.log("Payment processed successfully:", paymentResponse);
-
-    // ✅ REFRESH booking data after payment to get updated bo_fare
-    await booking.reload();
-    const bookingData = booking.dataValues;
-
-    console.log("Updated booking data after payment:", bookingData);
-
-    // If payment is successful, create Leamigo booking
-    if (paymentResponse.status === true) {
-      // Prepare booking data based on type
-      const [firstName, ...lastNameParts] = bookingData.bo_guest_name.split(' ');
-      const lastName = lastNameParts.join(' ') || '';
-      const bookingIdParts = bookingData.bo_booking_id;
-
-      const config = {
-        headers: {
-          "x-api-key": process.env.LEAMIGO_API_KEY,
-          "Content-Type": "application/json"
-        }
-      };
-
-      try {
-        // Check booking type and call appropriate endpoint
-        if (bookingData.bo_type === "esim") {
-          console.log("Creating eSIM booking in Leamigo...");
-          
-          const bookingDataEsimCreate = {
-            guest_name: bookingData.bo_guest_name,
-            email: bookingData.bo_guest_email,
-            phone: bookingData.bo_guest_phone,
-            plan_id: bookingData.bo_extra_info?.plan_product_id,
-            agent_reference_id: bookingData.bo_partner_ref_id,
-            coupon: bookingData.bo_coupon_code
-          };
-
-          const LEAMIGO_ENDPOINT_ESIM = `https://api.leamigo.com/agent/panel/esim/create-booking`;
-          // const LEAMIGO_ENDPOINT_ESIM = `https://staging.leamigo.com/agent/panel/esim/create-booking`;
-          
-          const responseEsim = await axios.post(
-            LEAMIGO_ENDPOINT_ESIM,
-            bookingDataEsimCreate,
-            config
-          );
-
-          console.log("eSIM booking created successfully in Leamigo");
-
-
-          const currentExtraInfo = bookingData.bo_extra_info || {};
-
-          const updatedExtraInfo = {
-            ...currentExtraInfo,
-            leamigo : {
-                 leamigo_booking_id: responseEsim.data?.data?.booking_id,
-             leamigo_encoded_url: responseEsim.data?.data?.encodedURL,
-            leamigo_intent: responseEsim.data?.data?.intent,
-            leamigo_created_at: new Date().toISOString(),
-            booking_type: "esim"
-            }
-         
-          }
-
-           booking.bo_extra_info = updatedExtraInfo;
-           booking.changed("bo_extra_info", true);
-           await booking.save();
-           
-         
-
-          console.log("AFTER UPDATE:", booking.bo_extra_info);
-          console.log("Leamigo booking details saved to database")
-
-          return res.status(200).json({
-            status: true,
-            message: "Payment confirmed and eSIM booking created successfully in Leamigo",
-            booking_type: "esim",
-            payment_data: paymentResponse,
-            leamigo_data: responseEsim.data
-          });
-
-        } else if (bookingData.bo_type === "transfer" || bookingData.bo_type === "rental") {
-          console.log("Creating transfer/rental booking in Leamigo...");
-          
-          const bookingDataOfTCreateBooking = {
-            guest_details: {
-              first_name: firstName,
-              last_name: lastName,
-              email: bookingData.bo_guest_email,
-              phone: bookingData.bo_guest_phone
-            },
-            quotation_id: bookingData.bo_quotation_id,
-            quotation_child_id: bookingData.bo_child_id,
-            comments: bookingData.bo_comment || "",
-            total_passenger: bookingData.bo_passenger_count,
-            flight_number: bookingData.bo_extra_info?.flight_number || "",
-            partner_ref_id: bookingData.bo_partner_ref_id || "",
-            luggage: bookingData.bo_luggage,
-            addons: bookingData.bo_extra_info?.addons || [],
-            coupon: bookingData.bo_coupon_code || "",
-          };
-
-
-          console.log("t", bookingDataOfTCreateBooking)
-
-          const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/booking/create-booking`;
-          // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/booking/create-booking`;
-
-          const response = await axios.post(
-            LEAMIGO_ENDPOINT,
-            bookingDataOfTCreateBooking,
-            config
-          );
-
-          console.log("Transfer booking created successfully in Leamigo");
-
-
-            const currentExtraInfo = bookingData.bo_extra_info || {};
-
-          const updatedExtraInfo = {
-            ...currentExtraInfo,
-            leamigo:{
-            leamigo_booking_id: response.data?.data?.booking_id,
-             leamigo_encoded_url: response.data?.data?.encodedURL,
-            leamigo_intent: response.data?.data?.intent,
-            leamigo_created_at: new Date().toISOString(),
-            booking_type: "transfer"
-            }
-          
-          }
-          booking.bo_extra_info = updatedExtraInfo;
-           booking.changed("bo_extra_info", true);
-           await booking.save();
-
-console.log("AFTER UPDATE:", booking.bo_extra_info);
-          console.log("Leamigo booking details saved to database")
-
-          return res.status(200).json({
-            status: true,
-            message: "Payment confirmed and transfer booking created successfully in Leamigo",
-            booking_type: bookingData.bo_type,
-            payment_data: paymentResponse,
-            leamigo_data: response.data
-          });
-
-        } else {
-          // Unknown booking type - payment was successful but can't create Leamigo booking
-          console.warn("Unknown booking type:", bookingData.bo_type);
-          return res.status(200).json({
-            status: true,
-            message: `Payment confirmed but unable to create Leamigo booking for type: ${bookingData.bo_type}`,
-            payment_data: paymentResponse,
-            warning: "Manual Leamigo booking creation may be required"
-          });
-        }
-
-      } catch (leamigoError) {
-        console.error("Leamigo API error:", leamigoError);
-        
-        // Payment was successful but Leamigo booking failed
-        return res.status(200).json({
-          status: true,
-          message: "Payment confirmed but booking creation failed in Leamigo. Please contact support.",
-          payment_data: paymentResponse,
-          leamigo_error: leamigoError.response?.data || leamigoError.message,
-          action_required: "Manual Leamigo booking creation needed"
+        const schema = Joi.object({
+            encodedURL: Joi.string().required(),
+            paymentMethod: Joi.string().required(),
+            razorpay_order_id: Joi.string().when('paymentMethod', {
+                is: 'razorpay',
+                then: Joi.required(),
+                otherwise: Joi.optional()
+            }),
+            razorpay_payment_id: Joi.string().when('paymentMethod', {
+                is: 'razorpay',
+                then: Joi.required(),
+                otherwise: Joi.optional()
+            }),
+            razorpay_signature: Joi.string().when('paymentMethod', {
+                is: 'razorpay',
+                then: Joi.required(),
+                otherwise: Joi.optional()
+            })
         });
-      }
-    } else {
-      // Payment failed
-      return res.status(400).json({
-        status: false,
-        message: "Payment verification failed. Please try again!",
-        payment_data: paymentResponse
-      });
-    }
 
-  } catch (error) {
-    console.error("Error in updateBookingPayment:", error);
-    return res.status(500).json({
-      status: false,
-      message: error.message || "Something went wrong!",
-    });
-  }
+        const { error, value } = schema.validate(req.body, { abortEarly: false });
+        if (error) {
+            var errors = [];
+            errors = error.details.map((el) => el.message);
+            return res.status(422).json({
+                status: false,
+                message: "validation error",
+                data: errors,
+            });
+        }
+
+        const { encodedURL, paymentMethod, razorpay_order_id, razorpay_payment_id, razorpay_signature } = value;
+
+        console.log("Payment update initiated by userId:", req.user.id);
+
+        // ✅ Decrypt session key
+        const sessionKey = await decryptString(encodedURL);
+
+        // ✅ Retrieve booking data from Redis
+        const bookingData = await getBookingSession(sessionKey);
+
+        console.log("bookingData", bookingData);
+
+        if (!bookingData) {
+            return res.status(400).json({
+                status: false,
+                message: "Session expired. Please create booking again.",
+            });
+        }
+
+        // Verify user
+        if (bookingData.bo_user_id !== req.user.id) {
+            return res.status(403).json({
+                status: false,
+                message: "Unauthorized access",
+            });
+        }
+
+        // ✅ VERIFY PAYMENT via service (works with Redis session data now)
+        console.log("Processing payment verification via service...");
+        
+        var paymentResponse = await bookingAgentService.updateBookingPayment(
+            encodedURL,
+            paymentMethod,
+            req.user.id,
+            req.user.currency,
+            razorpay_order_id,
+            razorpay_payment_id,
+            razorpay_signature
+        );
+
+        console.log("Payment verified successfully:", paymentResponse);
+
+        if (!paymentResponse || !paymentResponse.status) {
+            return res.status(400).json({
+                status: false,
+                message: paymentResponse?.message || "Payment verification failed",
+            });
+        }
+
+        // ✅ NOW CREATE THE ACTUAL BOOKING IN DATABASE
+        console.log("Creating booking in database after successful payment...");
+
+        const addonAmount = bookingData.bo_extra_info?.addon_total_amount || 0;
+        const discountAmount = bookingData.bo_discount_amount || 0;
+
+        bookingData.bo_fare = Number(bookingData.bo_fare) + addonAmount - discountAmount;
+
+        console.log("✔ FINAL FARE (after addons & discounts):", bookingData.bo_fare);
+
+        const booking = await Booking.create({
+            ...bookingData,
+            bo_payment_status: 1, // Mark as paid
+            bo_payment_method: paymentMethod,
+            bo_payment_type: paymentMethod === "wallet" ? "wallet" : "online",
+            bo_payment_gateway: paymentMethod === "wallet" ? "wallet" : "razorpay",
+            bo_payment_id: razorpay_payment_id || paymentResponse.payment_id || null,
+            bo_razorpay_order_id: razorpay_order_id || null
+        });
+
+        await booking.save();
+
+        if(bookingData.bo_type === "esim"){
+           let esimBooking = await EsimBooking.create({
+    bo_id: booking.bo_id,
+    plan_id:booking.bo_extra_info?.plan_id,
+    product_name:booking.bo_extra_info?.product_name,
+    data_allowed:booking.bo_extra_info?.data_allowed,
+    supported_sim_type:  "all",
+    
+   })
+
+ await esimBooking.save();
+
+        }
+        console.log("✅ Booking created in database with ID:", booking.bo_id);
+
+        // ✅ SEND CONFIRMATION EMAILS
+        console.log("Sending confirmation emails...");
+        try {
+            const bookingArray = [booking];
+            const transactionId = paymentMethod === "wallet" 
+                ? paymentResponse.payment_id 
+                : razorpay_payment_id;
+
+            if (booking.bo_type === "transfer" || booking.bo_type === "rental") {
+                console.log("Sending transfer booking confirmation email...");
+                await bookingAgentService.sendBookingConfirmationEmail(
+                    bookingArray,
+                    bookingData.bo_fare,
+                    transactionId,
+                    paymentMethod
+                );
+                console.log("✅ Transfer booking confirmation email sent");
+            } else if (booking.bo_type === "esim") {
+                console.log("Sending eSIM confirmation email...");
+                await bookingAgentService.sendEsimConfirmationEmail(
+                    bookingArray,
+                    bookingData.bo_fare,
+                    transactionId,
+                    paymentMethod
+                );
+                console.log("✅ eSIM confirmation email sent");
+            }
+        } catch (emailError) {
+            console.error("Email sending failed:", emailError);
+            // Don't fail the booking if email fails - just log it
+        }
+
+        // ✅ Delete session from Redis after successful booking creation
+        await deleteBookingSession(sessionKey);
+        console.log("✅ Redis session deleted:", sessionKey);
+
+        // ✅ Now create booking in Leamigo
+        const [firstName, ...lastNameParts] = bookingData.bo_guest_name.split(' ');
+        const lastName = lastNameParts.join(' ') || '';
+
+        const config = {
+            headers: {
+                "x-api-key": process.env.LEAMIGO_API_KEY,
+                "Content-Type": "application/json"
+            }
+        };
+
+        try {
+            if (bookingData.bo_type === "transfer" || bookingData.bo_type === "rental") {
+                console.log("Creating transfer/rental booking in Leamigo...");
+
+                const bookingDataOfTCreateBooking = {
+                    guest_details: {
+                        first_name: firstName,
+                        last_name: lastName,
+                        email: bookingData.bo_guest_email,
+                        phone: bookingData.bo_guest_phone
+                    },
+                    quotation_id: bookingData.bo_quotation_id,
+                    quotation_child_id: bookingData.bo_child_id,
+                    comments: bookingData.bo_comment || "",
+                    total_passenger: bookingData.bo_passenger_count,
+                    flight_number: bookingData.bo_extra_info?.flight_number || "",
+                    partner_ref_id: bookingData.bo_partner_ref_id || "",
+                    luggage: bookingData.bo_luggage,
+                    addons: bookingData.bo_extra_info?.addons || [],
+                    coupon: bookingData.bo_coupon_code || "",
+                };
+
+                console.log("Leamigo booking data:", bookingDataOfTCreateBooking);
+
+                const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/booking/create-booking`;
+
+                const response = await axios.post(
+                    LEAMIGO_ENDPOINT,
+                    bookingDataOfTCreateBooking,
+                    config
+                );
+
+                console.log("Transfer booking created successfully in Leamigo");
+
+                const currentExtraInfo = bookingData.bo_extra_info || {};
+                const updatedExtraInfo = {
+                    ...currentExtraInfo,
+                    leamigo: {
+                        leamigo_booking_id: response.data?.data?.booking_id,
+                        leamigo_encoded_url: response.data?.data?.encodedURL,
+                        leamigo_intent: response.data?.data?.intent,
+                        leamigo_created_at: new Date().toISOString(),
+                        booking_type: "transfer"
+                    }
+                };
+
+                booking.bo_extra_info = updatedExtraInfo;
+                booking.changed("bo_extra_info", true);
+                await booking.save();
+
+                console.log("AFTER UPDATE:", booking.bo_extra_info);
+                console.log("Leamigo booking details saved to database");
+
+                return res.status(200).json({
+                    status: true,
+                    message: "Payment confirmed and booking created successfully",
+                    booking_type: bookingData.bo_type,
+                    booking_id: booking.bo_id,
+                    booking_reference: bookingData.bo_booking_id,
+                    payment_data: paymentResponse,
+                    leamigo_data: response.data
+                });
+            } else if (bookingData.bo_type === "esim") {
+                console.log("Creating eSIM booking in Leamigo...");
+
+                const bookingDataEsimCreate = {
+                    guest_name: bookingData.bo_guest_name,
+                    email: bookingData.bo_guest_email,
+                    phone: bookingData.bo_guest_phone,
+                    plan_id: bookingData.bo_extra_info?.plan_product_id,
+                    agent_reference_id: bookingData.bo_partner_ref_id,
+                    coupon: bookingData.bo_coupon_code
+                };
+
+                const LEAMIGO_ENDPOINT_ESIM = `https://api.leamigo.com/agent/panel/esim/create-booking`;
+
+                const responseEsim = await axios.post(
+                    LEAMIGO_ENDPOINT_ESIM,
+                    bookingDataEsimCreate,
+                    config
+                );
+
+                console.log("eSIM booking created successfully in Leamigo");
+
+                const currentExtraInfo = bookingData.bo_extra_info || {};
+                const updatedExtraInfo = {
+                    ...currentExtraInfo,
+                    leamigo: {
+                        leamigo_booking_id: responseEsim.data?.data?.booking_id,
+                        leamigo_encoded_url: responseEsim.data?.data?.encodedURL,
+                        leamigo_intent: responseEsim.data?.data?.intent,
+                        leamigo_created_at: new Date().toISOString(),
+                        booking_type: "esim"
+                    }
+                };
+
+                booking.bo_extra_info = updatedExtraInfo;
+                booking.changed("bo_extra_info", true);
+                await booking.save();
+
+                console.log("Leamigo booking details saved to database");
+
+                return res.status(200).json({
+                    status: true,
+                    message: "Payment confirmed and eSIM booking created successfully",
+                    booking_type: "esim",
+                    booking_id: booking.bo_id,
+                    booking_reference: bookingData.bo_booking_id,
+                    payment_data: paymentResponse,
+                    leamigo_data: responseEsim.data
+                });
+            } else {
+                console.warn("Unknown booking type:", bookingData.bo_type);
+                return res.status(200).json({
+                    status: true,
+                    message: `Payment confirmed and booking created. Type: ${bookingData.bo_type}`,
+                    booking_id: booking.bo_id,
+                    booking_reference: bookingData.bo_booking_id,
+                    payment_data: paymentResponse,
+                    warning: "Manual Leamigo booking creation may be required"
+                });
+            }
+
+        } catch (leamigoError) {
+            console.error("Leamigo API error:", leamigoError);
+
+            return res.status(200).json({
+                status: true,
+                message: "Payment confirmed and booking created, but Leamigo integration failed. Please contact support.",
+                booking_id: booking.bo_id,
+                booking_reference: bookingData.bo_booking_id,
+                payment_data: paymentResponse,
+                leamigo_error: leamigoError.response?.data || leamigoError.message,
+                action_required: "Manual Leamigo booking creation needed"
+            });
+        }
+
+    } catch (error) {
+        console.error("Error in updateBookingPayment:", error);
+        return res.status(500).json({
+            status: false,
+            message: error.message || "Something went wrong!",
+        });
+    }
 };
 
 
@@ -1613,7 +1343,7 @@ module.exports = {
     fetchBookingAddons,
     createBooking,
     PaymentCheckout,
-    confirmPayment,
+  
     bookingDetails,
     applyCoupon,
     bookingList,
