@@ -41,7 +41,10 @@ exports.agentDetails = async (req, res, next) => {
     }
 
 
-    let whereClause = {};
+    let whereClause = {
+      user_role:"employee"
+
+    };
 
     if(value.search) {
         whereClause ={
@@ -923,4 +926,120 @@ const RewardRedeemPlan = async (req, res) => {
   }
 };
 
+
+
+
+// save agent details
+exports.saveAgentDetails = async (req, res) => {
+  try {
+    const schema = Joi.object({
+      agent_id: Joi.number().optional(),
+      company_name: Joi.string().required(),
+      city: Joi.string().required(),
+      first_name: Joi.string().required(),
+      last_name: Joi.string().required(),
+      email: Joi.string().required(),
+      password: Joi.string().optional(),
+      company_type: Joi.string().required(),
+      job_title: Joi.string().optional().allow("", null),
+      website_url: Joi.string().required(),
+      phone_number: Joi.string().required(),
+      currency: Joi.string().required(),
+      commission_value: Joi.number().optional(),
+      commission_type: Joi.string().optional(),
+      master_agent: Joi.string().optional(),
+      agent_phone_number: Joi.string().optional(),
+      brand_name: Joi.string().optional(),
+      gst: Joi.string().optional(),
+      com_reg_no: Joi.string().optional(),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+
+    if (error) {
+      return res.status(422).json({
+        status: false,
+        message: "validation error",
+        data: error.details.map((el) => el.message),
+      });
+    }
+
+    // UPDATE
+    if (value.agent_id) {
+      let hashedPassword = value.password
+        ? await bcrypt.hash(value.password, 10)
+        : undefined;
+
+      await User.update(
+        {
+          user_fname: value.first_name,
+          user_lname: value.last_name,
+          user_email: value.email,
+          user_password: hashedPassword,
+          user_company_name: value.company_name,
+          user_company_type: value.company_type,
+          user_legal_city_name: value.city,
+          user_job_title: value.job_title,
+          user_website_url: value.website_url,
+          user_phone_no: value.agent_phone_number,
+          user_legal_contract_currency: value.currency,
+          user_master_agent: value.master_agent,
+          user_company_phone_no: value.phone_number,
+          user_gst_number: value.gst,
+          user_company_brand_name: value.brand_name,
+          user_company_registration_number: value.com_reg_no,
+          user_commission_value: value.commission_value || 0,
+          user_commission_type: value.commission_type || 0,
+        },
+        { where: { user_id: value.agent_id } }
+      );
+
+      return res.status(200).json({
+        status: true,
+        message: "Agent updated successfully!",
+      });
+    }
+
+    // CREATE NEW USER
+    let hashedPassword = await bcrypt.hash(value.password, 10);
+
+    const AgentData = await User.create({
+      user_fname: value.first_name,
+      user_lname: value.last_name,
+      user_email: value.email,
+      user_password: hashedPassword,
+      user_company_name: value.company_name,
+      user_company_type: value.company_type,
+      user_legal_city_name: value.city,
+      user_job_title: value.job_title,
+      user_website_url: value.website_url,
+      user_phone_no: value.agent_phone_number,
+      user_legal_contract_currency: value.currency,
+      user_email_verify: 1,
+      user_company_brand_name: value.brand_name,
+      user_company_registration_number: value.com_reg_no,
+      user_company_phone_no: value.phone_number,
+      user_gst_number: value.gst,
+    });
+
+    await Wallet.create({
+      wa_user_id: AgentData.user_id,
+      wa_wt_id: 1,
+    });
+
+    return res.status(200).json({
+      status: true,
+      message: "Agent created successfully!",
+      data: { agentId: AgentData.user_id },
+    });
+
+  } catch (error) {
+    console.log("SAVE AGENT ERROR", error);
+    return res.status(500).json({
+      status: false,
+      message: "Internal server error",
+      error: error.message,
+    });
+  }
+};
 

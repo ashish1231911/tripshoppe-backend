@@ -379,7 +379,7 @@ const getHotelBookingDetails = async (req, res, next) =>{
 
 
   } catch (error) {
-    console.error("Error in getHotelBookingDetails:", e);
+    console.error("Error in getHotelBookingDetails:", error);
     next(error);
   }
 }

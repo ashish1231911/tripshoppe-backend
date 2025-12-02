@@ -37,7 +37,7 @@ const EsimBooking = require("../../models/EsimBooking");
            payment_status: Joi.number().optional(),
            booking_type: Joi.string().optional(),
            city: Joi.number().optional(),
-            user: Joi.number().optional(),
+            agent: Joi.number().optional(),
             negative: Joi.boolean().optional(),
         });
 
@@ -142,10 +142,10 @@ const EsimBooking = require("../../models/EsimBooking");
             }
         }
 
-          if(value.user){
+          if(value.agent){
             whereClause = {
                 ...whereClause,
-                bo_user_id:value.user
+                bo_user_id:value.agent
             };
           }
 
@@ -189,16 +189,16 @@ const EsimBooking = require("../../models/EsimBooking");
 
                     ],
                     required:true,
-                },
-                {
-                    model: City,
-                    as: "city",
-                    attributes:[
-                        ["ci_id","id"],
-                        ["ci_name", "name"],
-                        "timezoneOffset"
-                    ]
                 }
+                // {
+                //     model: City,
+                //     as: "city",
+                //     attributes:[
+                //         ["ci_id","id"],
+                //         ["ci_name", "name"],
+                //         "timezoneOffset"
+                //     ]
+                // }
                ],
                order:[["bo_booking_date","DESC"], ["bo_booking_time","ASC"]],
                   
