@@ -15,6 +15,9 @@ router.get("/get-company-details",authMiddleware, settingsController.getCompanyD
 router.post("/save-company-details",authMiddleware, multer().single("file"), settingsController.saveCompanyDetails);
 router.get("/get-company-legal-details", authMiddleware, settingsController.getCompanyLegalDetails);
 router.post("/save-company-legal-details",authMiddleware, multer().single("file"),settingsController.saveCompanyLegalDetails);
+router.get("/get-commission-settings", authMiddleware, settingsController.getCommissionSetting);
+router.post("/update-commission-status", authMiddleware, settingsController.updateCommissionStatus);
+router.post("/save-commission-settings", authMiddleware, settingsController.saveCommissionSettings)
 
 
 module.exports = router;

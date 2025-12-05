@@ -1040,7 +1040,6 @@ const updateBooking = async (req, res, next) => {
       currency: Joi.string().required(),
       amount: Joi.number().required(),
       assign_amount: Joi.number(),
-      operator_id: Joi.number(),
       flight_details: Joi.string().when("booking_type", {
         is: "oneway" || "return" || "rental",
         then: Joi.required(),

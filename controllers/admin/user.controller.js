@@ -8,6 +8,8 @@ const WalletTransaction = require("../../models/wallet_transaction");
 const {Op} = require("sequelize");
 const HotelCity = require("../../models/hotelCities");
 const createWalletService = require("../../services/wallet/wallet.service");
+const commissionService = require("../../services/agentCommission/commission.service");
+const UserCommission = require("../../models/user_commission");
 
 
 const SERVICE_TYPES = [
@@ -16,7 +18,9 @@ const SERVICE_TYPES = [
     "rental",
     "esim",
     "ferry",
-    "hotel"
+    "hotel",
+    "flights",
+    "insurance"
 
 ]
 
@@ -113,11 +117,11 @@ exports.agentDetails = async (req, res, next) => {
             "user_id",
             "user_fname",
             "user_lname",
-        "user_company_name",
-        "user_legal_city_name",
-        "user_email",
-        "user_account_status",
-       ['created_at', 'createdAt']
+           "user_company_name",
+         "user_legal_city_name",
+         "user_email",
+         "user_account_status",
+        ['created_at', 'createdAt']
         ],
         include:[{
             model:Wallet,
@@ -192,9 +196,13 @@ exports.getAgentDocuments = async (req, res, next) => {
 
         const user = await User.findOne({
             where:{
-                user_id:id,
-                attributes: ["user_id", "user_tax_certificate"],
-            }
+                user_id:id,}
+                ,
+               attributes: [
+        'user_id',
+        'user_tax_certificate'
+      ]
+          
         })
          if (!user) {
       return res.status(404).json({
@@ -216,6 +224,409 @@ exports.getAgentDocuments = async (req, res, next) => {
         next(error)
     }
 }
+
+
+// fetch agent details by ID
+
+exports.getAgentCommissionsById = async (req, res,next) => {
+  try {
+
+    const schema = Joi.object({
+      id: Joi.number().integer().positive().required()
+    })
+
+    const { error, value } = schema.validate(req.params, { abortEarly: false });
+
+    if (error) {
+      const errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: errors,
+      });
+    }
+
+    const agentId = value.id;
+
+    // Get all commission types for the agent (no filter = get all types)
+    const commissions =  await commissionService.getCommissions(agentId);
+
+    // Check if any commissions exits
+
+    const hasCommissions = (commissions.own &&  commissions.own.length > 0) ||
+      (commissions.operose && commissions.operose.some(c => c.id !== null)) ||
+      (commissions.parent && commissions.parent.length > 0);
+
+
+      let agent = await User.findOne({
+        where:{
+          user_id:agentId
+        }
+      });
+
+
+      if(!agent){
+        return res.status(200).json({
+        status : false,
+        message : "Agent not found!"
+      })
+      }
+
+      let haveParentAgent = agent.user_parent_agent_id;
+
+      if (!hasCommissions) {
+      return res.status(200).json({
+        status: false,
+        message: "No commission settings found for this agent",
+        data: {
+          own: [],
+          operose: commissions.operose || [], // Still return default leamigo commissions
+          parent: [],
+          haveParentAgent : haveParentAgent ? true : false,
+        }
+      });
+    }
+
+
+console.log("Commissions:", commissions);
+
+return res.status(200).json({
+  status: true,
+  message: "Commission settings found",
+  data: {
+    own: commissions.own || [],
+    operose: commissions.operose  || [],
+    parent: commissions.parent || [],
+    haveParentAgent: !!haveParentAgent
+  }
+});
+
+
+    
+    
+  } catch (error) {
+    next(error)
+  }
+}
+
+
+exports.updateAgentCommissions = async (req, res, next) => {
+  try {
+
+    // Validate request body
+    const bodySchema = Joi.object({
+      agentId: Joi.number().integer().required(),
+      commission_type: Joi.string().valid("own", "operose", "parent").required(),
+      commissions: Joi.array().items(
+        Joi.object({
+          id: Joi.number().integer().allow(null).optional(),
+          commission_type: Joi.string().valid("own", "operose", "parent").required(),
+          service: Joi.string().valid(
+            "transfer",
+            "rental",
+            "esim",
+            "ferry",
+            "hotel",
+            "flights",
+            "insurance"
+          ).required(),
+          commission_value: Joi.number().min(0).required(),
+          commission_value_type: Joi.string().valid("percentage", "fixed").required(),
+          status: Joi.boolean().optional().default(true)
+        })
+      ).min(1).required()
+    });
+
+    const { error: bodyError, value: bodyValue } = bodySchema.validate(req.body, { abortEarly: false });
+
+    if (bodyError) {
+      const errors = bodyError.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "Request body validation error",
+        data: errors,
+      });
+    }
+
+    const { commission_type, commissions, agentId } = bodyValue;
+
+    // Additional validation based on commission type
+    if (commission_type === "own" || commission_type === "parent") {
+      const activeCommissions = commissions.filter(c => c.status && c.commission_value > 0);
+      if (activeCommissions.length === 0) {
+        return res.status(422).json({
+          status: false,
+          message: "Please set at least one active commission with a value greater than zero.",
+        });
+      }
+    }
+
+    if (commission_type === "operose") {
+      const hasPositiveCommission = commissions.some(c => c.commission_value > 0 && c.status);
+      if (!hasPositiveCommission) {
+        return res.status(422).json({
+          status: false,
+          message: "Please enter a commission value greater than zero in at least one active service.",
+        });
+      }
+    }
+
+    // Update commissions using the service
+    await commissionService.setCommissions(agentId, commissions, commission_type);
+
+    return res.status(200).json({
+      status: true,
+      message: `${commission_type.charAt(0).toUpperCase() + commission_type.slice(1)} commissions updated successfully`,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+
+// Save agent details
+exports.updateAgentDetails = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      user_id: Joi.number().required(),
+      user_fname: Joi.string().optional(),
+      user_lname: Joi.string().optional(),
+      user_phone_no: Joi.string().optional(),
+      user_company_name: Joi.string().optional().allow(null),
+      user_company_website: Joi.string().optional().allow(null),
+      user_company_phone: Joi.string().optional().allow(null),
+      user_city_id: Joi.number().optional().allow(null),
+      user_tax_id_number: Joi.string().optional().allow(null),
+      user_company_type: Joi.string().optional().allow(null),
+      user_legal_entity_name: Joi.string().optional().allow(null),
+      user_legal_entity_city_id: Joi.number().optional().allow(null),
+      user_legal_address: Joi.string().optional().allow(null),
+      user_legal_address_postcode: Joi.string().optional().allow(null),
+      user_legal_contract_currency: Joi.string().optional().allow(null),
+      user_brand_name: Joi.string().optional().allow(null),
+      user_master_agent: Joi.boolean().optional(),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+    
+    if (error) {
+      const errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: errors,
+      });
+    }
+
+    const { user_id, user_city_id, user_legal_entity_city_id, ...restFields } = value;
+
+    // Check if agent exists
+    const agent = await User.findOne({ where: { user_id } });
+    if (!agent) {
+      return res.status(404).json({
+        status: false,
+        message: "Agent not found",
+      });
+    }
+
+    // Only include fields that are not undefined
+    const updateData = {};
+    for (const [key, val] of Object.entries(restFields)) {
+      if (val !== undefined) {
+        updateData[key] = val;
+      }
+    }
+
+    // Handle city update
+    if (user_city_id !== undefined && user_city_id !== null) {
+      const city = await HotelCity.findOne({ where: { id: user_city_id } });
+      if (city) {
+        updateData.user_city_id = user_city_id;
+        updateData.user_city_name = city.name;
+        updateData.user_country_name = city.country_name;
+      }
+    }
+
+    // Handle legal entity city update
+    if (user_legal_entity_city_id !== undefined && user_legal_entity_city_id !== null) {
+      const legalCity = await HotelCity.findOne({ where: { id: user_legal_entity_city_id } });
+      if (legalCity) {
+        updateData.user_legal_entity_city_id = user_legal_entity_city_id;
+        updateData.user_legal_city_name = legalCity.name;
+        updateData.user_legal_country_name = legalCity.country_name;
+      }
+    }
+
+    console.log(updateData);
+
+    const [affectedRows] = await User.update(updateData, {
+      where: { user_id },
+    });
+
+    return res.status(200).json({
+      status: true,
+      message: "Agent details updated successfully!",
+      data: { updated: affectedRows > 0 },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+
+exports.updatePassword = async (req, res, next)=>{
+  try {
+    
+    const {agentId, password} = req.body;
+
+     if (!agentId || !password) {
+      return res.status(400).json({
+        status: false,
+        message: "Agent ID and password are required",
+      });
+    }
+
+    const agent = await User.findOne({
+      where:{
+        user_id:agentId
+      }
+    })
+
+    if (!agent) {
+      return res.status(404).json({
+        status: false,
+        message: "Agent not found",
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    agent.user_password = hashedPassword;
+    await agent.save();
+
+    res.status(200).json({
+      status: true,
+      message: "Password updated successfully",
+    });
+
+  } catch (error) {
+    next(error)
+  }
+}
+
+
+exports.updateAccountStatus = async (req, res, next) => {
+  const transaction = await User.sequelize.transaction();
+  let isCommitted = false;
+  
+  try {
+    const schema = Joi.object({
+      user_id: Joi.number().required(),
+      user_account_status: Joi.string().valid("pending", "requested", "blocked", "active").required(),
+    });
+    
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+    if (error) {
+      const errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: errors,
+      });
+    }
+    
+    const { user_id, user_account_status } = value;
+    
+    // Fetch the agent
+    const agent = await User.findByPk(user_id, { transaction });
+    if (!agent) {
+      return res.status(404).json({
+        status: false,
+        message: "Agent not found",
+      });
+    }
+    
+    const previousStatus = agent.user_account_status;
+    const statusChangedToActive = previousStatus === "requested" || previousStatus ==="pending" && user_account_status === "active";
+    
+    await agent.update(
+      { user_account_status, user_currency: agent.user_legal_contract_currency },
+      { transaction }
+    );
+    
+    if (statusChangedToActive) {
+      // Check existing commissions
+      const existingCommission = await UserCommission.findAll({
+        where: {
+          agent_id: user_id,
+          service: SERVICE_TYPES,
+        },
+        attributes: ["service", "commission_type"],
+        transaction
+      });
+      
+      const existingMap = new Map();
+      for (const c of existingCommission) {
+        if (!existingMap.has(c.service)) {
+          existingMap.set(c.service, new Set());
+        }
+        existingMap.get(c.service).add(c.commission_type);
+      }
+      
+      const newCommissions = [];
+      for (const service of SERVICE_TYPES) {
+        const existingTypes = existingMap.get(service) || new Set();
+        
+        // Always create 'own' commission if missing
+        if (!existingTypes.has("own")) {
+          newCommissions.push({
+            agent_id: user_id,
+            service,
+            commission_type: "own",
+            commission_value: 0,
+            commission_value_type: "fixed",
+            status: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          });
+        }
+        
+        // If agent has a parent, create 'parent' commission if missing
+        if (agent.user_parent_agent_id && !existingTypes.has("parent")) {
+          newCommissions.push({
+            agent_id: user_id,
+            service,
+            commission_type: "parent",
+            commission_value: 0,
+            commission_value_type: "fixed",
+            status: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          });
+        }
+      }
+      
+      // Bulk create new commissions if any
+      if (newCommissions.length > 0) {
+        await UserCommission.bulkCreate(newCommissions, { transaction });
+      }
+    }
+    
+    await transaction.commit();
+    isCommitted = true;
+    
+    return res.status(200).json({
+      status: true,
+      message: `Agent account status updated to ${user_account_status}`, // Fixed typo here
+      data: { user_account_status },
+    });
+    
+  } catch (error) {
+    if (!isCommitted) {
+      await transaction.rollback();
+    }
+    next(error);
+  }
+};
 
 
 exports.rechargeWallet = async (req, res,next) =>{
@@ -711,220 +1122,6 @@ exports.confirmPayment = async (req, res, next) => {
   }
 };
 
-const redeemRewardPointsInit = async (req, res) => {
-  try {
-    var reward_balance = await AgentRewardService.getBalance(req.user.id);
-    var convertion_rate = await convertCurrency("EUR", req.user.currency, 1);
-    var currency = await getCurrencySymbol(req.user.currency);
-    var wallet_credit_amt = ((reward_balance / 100) * convertion_rate).toFixed(
-      2,
-    );
-    var available_plans = ["leamigo_essentials", "leamigo_plus", "leamigo_pro"];
-    var active_plan = null;
-
-    var active_program = await AgentActiveProgram.getActiveProgramByAgentId(
-      req.user.id,
-    );
-
-    console.log("active", active_program);
-
-    if (active_program) {
-      active_plan = active_program.program_name;
-    }
-
-    if (active_plan) {
-      const currentPlanIndex = available_plans.indexOf(
-        active_program.program_name,
-      );
-      console.log("plan index", currentPlanIndex);
-
-      if (currentPlanIndex !== -1) {
-        available_plans = available_plans.slice(currentPlanIndex + 1);
-      }
-
-      console.log("plans", available_plans);
-    }
-
-    return res.status(200).json({
-      status: true,
-      message: "Details Fetched!",
-      data: {
-        reward_balance,
-        convertion_rate,
-        currency,
-        wallet_credit_amt,
-        avialble_plans: available_plans,
-        active_plan,
-      },
-    });
-  } catch (e) {
-    console.log(e);
-    return res.status(500).json({
-      status: false,
-      message: "Something went wrong!",
-    });
-  }
-};
-
-const RewardRedeemRecharge = async (req, res) => {
-  try {
-    var reward_balance = await AgentRewardService.getBalance(req.user.id);
-    if (reward_balance < 100) {
-      return res.status(200).json({
-        status: false,
-        message: "Insufficent Points",
-      });
-    }
-    var convertion_rate = await convertCurrency("EUR", req.user.currency, 1);
-    var wallet_credit_amt = ((reward_balance / 100) * convertion_rate).toFixed(
-      2,
-    );
-
-    //debit points;
-    await AgentRewardService.debitPoints(
-      req.user.id,
-      reward_balance,
-      "Redeem for recharge",
-    );
-
-    //credit wallet balance
-    await WalletService.creditWallet(
-      req.user.id,
-      wallet_credit_amt,
-      req.user.id,
-      "Recharge with reward points",
-      req.user.currency,
-    );
-
-    return res.status(200).json({
-      status: true,
-      message: "successful!",
-    });
-  } catch (e) {
-    console.log(e);
-    return res.status(500).json({
-      status: false,
-      message: "Something went wrong!",
-    });
-  }
-};
-
-const RewardRedeemPlan = async (req, res) => {
-  try {
-    const schema = Joi.object({
-      plan: Joi.string().required(),
-    });
-
-    const { error, value } = schema.validate(req.body, { abortEarly: false });
-    if (error) {
-      const errors = error.details.map((el) => el.message);
-      return res.status(422).json({
-        status: false,
-        message: "validation error",
-        data: errors,
-      });
-    }
-
-    const active_plan = await AgentActiveProgram.getActiveProgramByAgentId(
-      req.user.id,
-    );
-    const plans_list = ["leamigo_essentials", "leamigo_plus", "leamigo_pro"];
-
-    if (active_plan) {
-      const currentPlanIndex = plans_list.indexOf(active_plan.program_name);
-      const newPlanIndex = plans_list.indexOf(value.plan);
-
-      if (currentPlanIndex === -1 || newPlanIndex === -1) {
-        return res.status(200).json({
-          status: true,
-          message: "Invalid Plan!",
-        });
-      }
-
-      // Logic for activating plans
-      if (newPlanIndex <= currentPlanIndex) {
-        return res.status(200).json({
-          status: false,
-          message: "Cannot redeem this plan!",
-        });
-      }
-    }
-
-    // Check reward balance based on the selected plan
-    const reward_balance = await AgentRewardService.getBalance(req.user.id);
-    let required_points, reimburse_percentage, no_show_allowed, free_rides;
-
-    if (value.plan === "leamigo_essentials") {
-      required_points = 20000;
-      reimburse_percentage = 0;
-      no_show_allowed = 0;
-      free_rides = 0;
-    } else if (value.plan === "leamigo_plus") {
-      required_points = 40000;
-      reimburse_percentage = 0.5;
-      no_show_allowed = 3;
-      free_rides = 3;
-    } else if (value.plan === "leamigo_pro") {
-      required_points = 60000;
-      reimburse_percentage = 1;
-      no_show_allowed = 5;
-      free_rides = 5;
-    }
-
-    if (reward_balance < required_points) {
-      return res.status(200).json({
-        status: false,
-        message: "Insufficient Points",
-      });
-    }
-
-    if (active_plan) {
-      await AgentActiveProgram.update(
-        { status: false },
-        {
-          where: {
-            agent_id: req.user.id,
-            status: true,
-          },
-        },
-      );
-    }
-
-    // Activate new plan
-    await AgentActiveProgram.create({
-      agent_id: req.user.id,
-      program_name: value.plan,
-      activation_date: new Date(),
-      expire_date: new Date(
-        new Date().setFullYear(new Date().getFullYear() + 1),
-      ), // Assuming 1-year validity
-      reimburse_percentage: reimburse_percentage,
-      no_show_allowed: no_show_allowed,
-      free_rides: free_rides,
-      status: true,
-    });
-
-    const formattedPlanName = AgentActiveProgram.formatPlanName(value.plan);
-
-    // Debit points from the agent's reward balance
-    await AgentRewardService.debitPoints(
-      req.user.id,
-      required_points,
-      `Redeem for ${formattedPlanName}`,
-    );
-
-    return res.status(200).json({
-      status: true,
-      message: "Plan redeemed successfully!",
-    });
-  } catch (e) {
-    console.log(e);
-    return res.status(500).json({
-      status: false,
-      message: "Something went wrong!",
-    });
-  }
-};
 
 
 
