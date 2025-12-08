@@ -39,9 +39,9 @@ const Hotel = sequelize.define(
       allowNull: true // full address object
     },
    thumb_img: {
-  type: DataTypes.STRING(255),
+  type: DataTypes.TEXT,
   allowNull: true,
-  field: "thumb_image", // maps to DB column
+
 },
     images: {
       type: DataTypes.JSON,
@@ -119,6 +119,14 @@ const Hotel = sequelize.define(
         type: DataTypes.STRING(50),
         allowNull: true,
       },
+      rezlive_id : {
+       type: DataTypes.STRING(50),
+        allowNull: true,
+    },
+       confidence_score : {
+      type : DataTypes.DOUBLE,
+      allowNull : true,
+    },
     created_at: {
       type: DataTypes.DATE,
       defaultValue: DataTypes.NOW
@@ -130,7 +138,7 @@ const Hotel = sequelize.define(
     }
 
     },{
-        tableName:"hotels",
+        tableName:"hotelsv2",
         timestamps:false
     }
 );

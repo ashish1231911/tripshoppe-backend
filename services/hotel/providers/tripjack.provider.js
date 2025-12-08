@@ -6,8 +6,8 @@ class TripjackProvider {
         this.baseUrl = process.env.TRIPJACK_BASE_URL;
         this.apiKey = process.env.TRIPJACK_API_KEY;
         this.deliveryInfo = {
-            emails: ["ronakonline1@gmail.com"],
-            contacts: ["9265074781"],
+            emails: ["tripjack@operose.net.in"],
+            contacts: ["8700187887"],
             code: ["+91"]
         }
     }
@@ -41,17 +41,17 @@ class TripjackProvider {
 
             console.log("request body", JSON.stringify(requestBody), `${this.baseUrl}/hotel-searchquery-list`, this.apiKey);
 
-            // const response = await axios.post(`${this.baseUrl}/hotel-searchquery-list`, requestBody, {
-            //     headers: {
-            //         'Content-Type': 'application/json',
-            //         'apikey': this.apiKey
-            //     }
-            // });
+            const response = await axios.post(`${this.baseUrl}/hotel-searchquery-list`, requestBody, {
+                headers: {
+                    'Content-Type': 'application/json',
+                    'apikey': this.apiKey
+                }
+            });
 
-            const response = await axios.post("https://staging.leamigo.com/proxy",{
-                path:`${this.baseUrl}/hotel-searchquery-list`,
-                data:requestBody
-            })
+            // const response = await axios.post("https://staging.leamigo.com/proxy",{
+            //     path:`${this.baseUrl}/hotel-searchquery-list`,
+            //     data:requestBody
+            // })
 
             console.log("res", response.data);
 
@@ -106,20 +106,20 @@ class TripjackProvider {
 
     async getHotelDetails(hotelSearchId) {
         try {
-            // const response = await axios.post(`${this.baseUrl}/hotelDetail-search`,
-            //     { id: hotelSearchId },
-            //     {
-            //         headers: {
-            //             'Content-Type': 'application/json',
-            //             'apikey': this.apiKey
-            //         }
-            //     }
-            // );
+            const response = await axios.post(`${this.baseUrl}/hotelDetail-search`,
+                { id: hotelSearchId },
+                {
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'apikey': this.apiKey
+                    }
+                }
+            );
 
-            const response = await axios.post("https://staging.leamigo.com/proxy",{
-                path:`${this.baseUrl}/hotelDetail-search`,
-                data:{id:hotelSearchId}
-            })
+            // const response = await axios.post("https://staging.leamigo.com/proxy",{
+            //     path:`${this.baseUrl}/hotelDetail-search`,
+            //     data:{id:hotelSearchId}
+            // })
 
             console.log("tripjack response", JSON.stringify(response.data));
             if (!response.data?.hotel) return null;
@@ -371,17 +371,17 @@ class TripjackProvider {
 
             console.log("request body", requestBody);
 
-            // const response = await axios.post(`${this.baseUrl}/hotel-cancellation-policy`, requestBody, {
-            //     headers: {
-            //         'Content-Type': 'application/json',
-            //         'apikey': this.apiKey
-            //     }
-            // });
+            const response = await axios.post(`${this.baseUrl}/hotel-cancellation-policy`, requestBody, {
+                headers: {
+                    'Content-Type': 'application/json',
+                    'apikey': this.apiKey
+                }
+            });
 
-            const response = await axios.post("https://staging.leamigo.com/proxy",{
-                path:`${this.baseUrl}/hotel-cancellation-policy`,
-                data:requestBody
-            })
+            // const response = await axios.post("https://staging.leamigo.com/proxy",{
+            //     path:`${this.baseUrl}/hotel-cancellation-policy`,
+            //     data:requestBody
+            // })
 
             let policy = null;
             if (response.data?.status?.success) {
@@ -413,33 +413,33 @@ class TripjackProvider {
         try {
             console.log("pauyload", hotelSearchId, option_id);
                
-            // const requestBody = {
-            //     hotelId:hotelSearchId,
-            //     option_id:option_id
-            // }
-
-            // console.log("request body", requestBody);
-                
-            // const response = await axios.post(`${this.baseUrl}/hotel-review`,
-            //     {
-            //         hotelId: hotelSearchId,
-            //         optionId: option_id
-            //     },
-            //     {
-            //         headers: {
-            //             'Content-Type': 'application/json',
-            //             'apikey': this.apiKey
-            //         }
-            //     }
-            // );
-
-             const response = await axios.post("https://staging.leamigo.com/proxy",{
-                path:`${this.baseUrl}/hotel-review`,
-              data: {
-                 hotelId: hotelSearchId,
-                optionId: option_id
+            const requestBody = {
+                hotelId:hotelSearchId,
+                option_id:option_id
             }
-            })
+
+            console.log("request body", requestBody);
+                
+            const response = await axios.post(`${this.baseUrl}/hotel-review`,
+                {
+                    hotelId: hotelSearchId,
+                    optionId: option_id
+                },
+                {
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'apikey': this.apiKey
+                    }
+                }
+            );
+
+            //  const response = await axios.post("https://staging.leamigo.com/proxy",{
+            //     path:`${this.baseUrl}/hotel-review`,
+            //   data: {
+            //      hotelId: hotelSearchId,
+            //     optionId: option_id
+            // }
+            // })
             
 
             if (!response.data) return null;
@@ -524,20 +524,20 @@ class TripjackProvider {
 
             console.log("---------Route------", `${this.baseUrl}/hotel/book`)
 
-            // const response = await axios.post(`https://api.tripjack.com/oms/v1/hotel/book`,
-            //     request_payload,
-            //     {
-            //         headers: {
-            //             'Content-Type': 'application/json',
-            //             'apikey': this.apiKey
-            //         }
-            //     }
-            // );
+            const response = await axios.post(`https://api.tripjack.com/oms/v1/hotel/book`,
+                request_payload,
+                {
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'apikey': this.apiKey
+                    }
+                }
+            );
 
-             const response = await axios.post("https://staging.leamigo.com/proxy",{
-                path:`${this.baseUrl}/hotel/book`,
-                data: request_payload
-            })
+            //  const response = await axios.post("https://staging.leamigo.com/proxy",{
+            //     path:`${this.baseUrl}/hotel/book`,
+            //     data: request_payload
+            // })
 
             console.log("Response data", JSON.stringify(response.data));
             if (!response.data) return null;
@@ -578,16 +578,16 @@ class TripjackProvider {
 
             console.log("request body", requestBody);
 
-            // const response = await axios.post(`${this.baseUrl}/fetch-static-hotels`, requestBody, {
-            //     headers: {
-            //         'Content-Type': 'application/json',
-            //         'apikey': this.apiKey
-            //     }
-            // });
-               const response = await axios.post("https://staging.leamigo.com/proxy",{
-                path:`${this.baseUrl}/fetch-static-hotels`,
-                data: requestBody
-            })
+            const response = await axios.post(`${this.baseUrl}/fetch-static-hotels`, requestBody, {
+                headers: {
+                    'Content-Type': 'application/json',
+                    'apikey': this.apiKey
+                }
+            });
+            //    const response = await axios.post("https://staging.leamigo.com/proxy",{
+            //     path:`${this.baseUrl}/fetch-static-hotels`,
+            //     data: requestBody
+            // })
             return response.data
 
         } catch (error) {
@@ -607,17 +607,17 @@ class TripjackProvider {
 
             console.log("request body", requestBody);
 
-            // const response = await axios.post(`${this.baseUrl}/booking-details`, requestBody, {
-            //     headers: {
-            //         'Content-Type': 'application/json',
-            //         'apikey': this.apiKey
-            //     }
-            // });
+            const response = await axios.post(`${this.baseUrl}/booking-details`, requestBody, {
+                headers: {
+                    'Content-Type': 'application/json',
+                    'apikey': this.apiKey
+                }
+            });
 
-             const response = await axios.post("https://staging.leamigo.com/proxy",{
-                path:`${this.baseUrl}/booking-details`,
-                data: requestBody
-            })
+            //  const response = await axios.post("https://staging.leamigo.com/proxy",{
+            //     path:`${this.baseUrl}/booking-details`,
+            //     data: requestBody
+            // })
 
             let policy = null;
             if (response.data?.status?.success) {

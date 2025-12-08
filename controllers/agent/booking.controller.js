@@ -9,6 +9,8 @@ const { logToFile, HoursBeforeBooking } = require("../../helpers/booking.helper"
 const Vehicle = require("../../models/vehicle");
 const Booking = require("../../models/booking");
 const bookingAgentService = require("../../services/booking/bookingAgent.service");
+const commissionService = require("../../services/agentCommission/commission.service");
+const User = require("../../models/users");
 
 
 
@@ -149,7 +151,15 @@ const getQuotes = async (req, res, next) => {
       }
     );
 
+
+    
+
+
+   
+
     const data = response.data.data
+
+   
 
 
    
@@ -223,6 +233,32 @@ const getQuote = async (req, res, next) => {
     
     const data =  response.data.data
 
+    let fare = data.quote.fare;
+
+     var agent_data = await User.findOne({
+      where:{
+        user_id:req.user.id
+      }
+     })
+
+     if(!agent_data){
+       return res.status(200).json({
+            status: false,
+            message: "Unable to fetch route",
+          });
+     }
+
+     let response_data = await commissionService.calculateCommission(agent_data.user_id, "transfer",fare);
+
+     let finalFare= response_data.finalAmount
+
+     data.quote.fare= finalFare;
+     data.quote.commissions = response_data.breakdown;
+     data.quote.total_commissions = response_data.totalCommission;
+     data.quote.fare_without_commission= response_data.baseAmount
+
+    
+     
     
 
     
@@ -293,8 +329,39 @@ const getQuotesById = async (req, res, next) => {
 
     const data = response.data.data
 
+
+
+
+    console.log("data", data)
+
+    console.log("fare", data.quotes[0].fare);
+
+   let fare =data.quotes[0].fare
+    var agent_data=  await User.findOne({
+      where:{
+        user_id: req.user.id
+      }
+    });
+
+    if(!agent_data) {
+       return res.status(200).json({
+            status: false,
+            message: "Unable to fetch route",
+          });
+    }
+
+
+
+    let response_data = await commissionService.calculateCommission(agent_data.user_id, "transfer",fare)
+
+    let finalFare  = response_data.finalAmount
     
 
+    data.quotes[0].fare = finalFare;
+
+     data.quotes[0].commissions = response_data.breakdown;
+      data.quotes[0].total_commissions = response_data.totalCommission;
+       data.quotes[0].fare_without_commission = response_data.baseAmount
 
     return res.status(200).json({
       status: true,

@@ -17,6 +17,7 @@ const bookingAgentService = require("../../../services/booking/bookingAgent.serv
 const Wallet = require("../../../models/wallet");
 const User = require("../../../models/users");
 const { generateSessionKey, saveBookingSession, getBookingSession, deleteBookingSession } = require("../../../helpers/redis.helper");
+const commissionService = require("../../../services/agentCommission/commission.service");
 
 
 const fetchPopularAirports = async (req, res, next) => {
@@ -227,6 +228,31 @@ const createBooking = async (req, res, next) => {
         let date = moment.utc(quoteData.routeDetails.pickup_date).format("YYYY-MM-DD");
         let time = moment.utc(quoteData.routeDetails.pickup_date).format("HH:mm:ss");
 
+       let fare = quoteData.quote.fare;
+
+       var agent_data = await User.findOne({
+        where:{
+          user_id:userId
+        }
+       })
+
+
+       if(!agent_data) {
+       return res.status(200).json({
+            status: false,
+            message: "Unable to fetch route",
+          });
+    }
+
+
+     let response_data = await commissionService.calculateCommission(agent_data.user_id, "transfer",fare)
+
+       
+       let finalFare  = response_data.finalAmount
+
+
+
+
         // ✅ Prepare booking data for Redis session
         const bookingSessionData = {
             bo_user_id: userId,
@@ -246,7 +272,7 @@ const createBooking = async (req, res, next) => {
             bo_booking_time: time,
             bo_from: quoteData.routeDetails.from,
             bo_destination: isRental ? quoteData.routeDetails.pickup : quoteData.routeDetails.to,
-            bo_fare: quoteData.quote.fare,
+            bo_fare: finalFare,
             bo_coupon_code: coupon,
          
             bo_guest_name: guest_details.first_name + " " + guest_details.last_name,
@@ -357,6 +383,9 @@ const PaymentCheckout = async (req, res, next) => {
                 message: "Unauthorized access to booking session",
             });
         }
+
+
+
 
         // Calculate pricing
         const originalFare = +bookingData.bo_fare;
