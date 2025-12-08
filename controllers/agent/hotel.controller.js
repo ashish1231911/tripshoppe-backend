@@ -63,7 +63,41 @@ const destinationSearch = async (req, res, next) => {
     const searchQuery = query.trim();
 
     const [hotels, cities] = await Promise.all([
-      hotelService.searchHotelsByName(searchQuery),
+      //hotelService.searchHotelsByName(searchQuery),
+      Hotel.findAll({
+        attributes: ["id", "name"],
+        where: {
+          [Op.and]: [
+            sequelize.where(
+              sequelize.fn("LOWER", sequelize.col("name")),
+              "LIKE",
+              `%${searchQuery.toLowerCase()}%`
+            ),
+          ],
+        },
+        raw: true,
+        limit: 3, // Limit cities to make room for hotels
+        order: [
+          // Prioritize exact matches first, then starts with, then contains
+          [
+            sequelize.literal(`
+                CASE 
+                  WHEN LOWER(name) = LOWER('${searchQuery.replace(
+              /'/g,
+              "''"
+            )}') THEN 1
+                  WHEN LOWER(name) LIKE LOWER('${searchQuery.replace(
+              /'/g,
+              "''"
+            )}%') THEN 2
+                  ELSE 3
+                END
+              `),
+            "ASC",
+          ],
+          ["name", "ASC"],
+        ],
+      }),
       HotelCity.findAll({
         attributes: ["id", "name"],
         where: {
@@ -83,13 +117,13 @@ const destinationSearch = async (req, res, next) => {
             sequelize.literal(`
                 CASE 
                   WHEN LOWER(name) = LOWER('${searchQuery.replace(
-                    /'/g,
-                    "''"
-                  )}') THEN 1
+              /'/g,
+              "''"
+            )}') THEN 1
                   WHEN LOWER(name) LIKE LOWER('${searchQuery.replace(
-                    /'/g,
-                    "''"
-                  )}%') THEN 2
+              /'/g,
+              "''"
+            )}%') THEN 2
                   ELSE 3
                 END
               `),
