@@ -24,6 +24,9 @@ client
   console.error("Failed to connect to Redis:", err)
  })
 
+ const dns = require("dns");
+
+
 // Middlewares
 app.use(cors({
    origin: ['http://localhost:3003', 'http://localhost:3001', 'http://localhost:3000'], 
@@ -32,7 +35,8 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
 
-
+// Set IPv4 preference globally
+dns.setDefaultResultOrder('ipv4first');
 
 app.use(logger("dev"));
 app.use(cookieParser());
