@@ -408,8 +408,8 @@ class HotelService {
             });
         } else if (provider === "tripjack") {
             return tripjackProvider.createBooking(provider_session_id, guests, {
-                email: ["ronakonline1@gmail.com"],
-                contacts: ["9265074781"],
+                email: ["tripjack@operose.net.in"],
+                contacts: ["8700187887"],
                 code: ["+91"]
             }, null, true)
         } else {
