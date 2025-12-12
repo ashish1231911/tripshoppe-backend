@@ -27,10 +27,13 @@ client
  const dns = require("dns");
 
 
-// Middlewares
+const allowedOrigins = process.env.NODE_ENV === 'production'
+  ? ['https://www.operose.net.in']
+  : ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:3003'];
+
 app.use(cors({
-   origin: ['http://localhost:3003', 'http://localhost:3001', 'http://localhost:3000','https://www.operose.net.in'], 
-  credentials: true, 
+  origin: allowedOrigins,
+  credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
