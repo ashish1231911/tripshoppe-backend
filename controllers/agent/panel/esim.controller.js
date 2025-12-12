@@ -5,6 +5,8 @@ const { encryptString } = require("../../../helpers/encoder.helper");
 const Joi = require("joi");
 const moment = require("moment");
 const { generateSessionKey, saveBookingSession } = require("../../../helpers/redis.helper");
+const User = require("../../../models/users");
+const commissionService = require("../../../services/agentCommission/commission.service");
 
 const getPopularDestinations = async (req, res, next) => {
   try {
@@ -25,10 +27,44 @@ const getPopularDestinations = async (req, res, next) => {
 
      const destinations = response.data?.data || [];
 
+     const agent = await User.findOne({
+      where:{user_id:req.user.id}
+     });
+
+     if(!agent){
+        return res.status(400).json({
+        status: false,
+        message: "Unable to fetch agent",
+      });
+     }
+
+     for(let dest of destinations){
+      let fare = Number(dest.starting_price);
+
+      
+      if (isNaN(fare)) {
+        console.error("Invalid starting_price:", dest.starting_price);
+        continue;
+      }
+
+      const commissionResult = await commissionService.calculateCommission(
+        agent.user_id,
+        "esim",
+        fare
+      );
+
+        dest.starting_price = commissionResult.finalAmount;
+
+     }
+
+
+
     return res.status(200).json({
       status: true,
       message: "Popular destinations fetched successfully",
       data: destinations,
+
+     
     });
   } catch (error) {
     console.error("Error fetching popular destinations:", error.response?.data || error.message);
@@ -57,6 +93,43 @@ const getRegionsWithStartingPrice = async(req, res, next) => {
 
        const  data = response.data.data
 
+      
+
+         const agent = await User.findOne({
+      where:{user_id:req.user.id}
+     });
+
+     if(!agent){
+        return res.status(400).json({
+        status: false,
+        message: "Unable to fetch agent",
+      });
+     }
+
+     for(let reg of data){
+      let fare = Number(reg.starting_price);
+       console.log("fare", fare)
+      
+      if (isNaN(fare)) {
+        console.error("Invalid starting_price:", dest.starting_price);
+        continue;
+      }
+
+      const commissionResult = await commissionService.calculateCommission(
+        agent.user_id,
+        "esim",
+        fare
+      );
+
+        reg.starting_price = commissionResult.finalAmount;
+       
+        console.log("fareupadte", fare)
+     }
+
+
+     
+
+
 
         return res.status(200).json({
       status: true,
@@ -82,41 +155,67 @@ const getRegionsWithStartingPrice = async(req, res, next) => {
 
 
 const getPlansforCountry = async (req, res, next) => {
-
-    try {
-         const {type, code} = req.params;
+  try {
+    const { type, code } = req.params;
 
     const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/esim/plans/${type}/${code}`;
-    // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/panel/esim/plans/${type}/${code}`;
-;
 
-const config = {
-    headers:{
-     "x-api-key": process.env.LEAMIGO_API_KEY,
-        "Content-Type": "application/json"
-  }
-}
+    const config = {
+      headers: {
+        "x-api-key": process.env.LEAMIGO_API_KEY,
+        "Content-Type": "application/json",
+      },
+    };
 
-const response = await axios.get(
-    LEAMIGO_ENDPOINT,
-    config
-)
+    const response = await axios.get(LEAMIGO_ENDPOINT, config);
+    const data = response.data.data;
 
- const data = response.data.data
+    // Fetch agent details
+    const agent = await User.findOne({
+      where: { user_id: req.user.id },
+    });
 
-return res.status(200).json({
-    status:true,
-    message:"esim data",
-    data:data
-})
-
-        
-    } catch (error) {
-        next(error);
+    if (!agent) {
+      return res.status(400).json({
+        status: false,
+        message: "Unable to fetch agent",
+      });
     }
-   
 
-}
+    // ------------------------------
+    // APPLY COMMISSION TO EACH PLAN
+    // ------------------------------
+    if (Array.isArray(data.plans)) {
+      for (let plan of data.plans) {
+        let fare = Number(plan.plan_price);
+
+        if (isNaN(fare)) {
+          console.error("Invalid plan_price:", plan.plan_price);
+          continue; // skip invalid plans safely
+        }
+
+        // Calculate commission
+        const commissionResult = await commissionService.calculateCommission(
+          agent.user_id,
+          "esim",
+          fare
+        );
+
+        // Replace plan price with commission-applied price
+        plan.plan_price = commissionResult.finalAmount;
+      }
+    }
+
+    return res.status(200).json({
+      status: true,
+      message: "esim data",
+      data: data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 
 const searchEsim = async (req,res, next) => {
 
@@ -138,12 +237,50 @@ const searchEsim = async (req,res, next) => {
     LEAMIGO_ENDPOINT,
     config
 )
+let data = response.data.data;
+
+// Fetch agent details
+    const agent = await User.findOne({
+      where: { user_id: req.user.id },
+    });
+
+    if (!agent) {
+      return res.status(400).json({
+        status: false,
+        message: "Unable to fetch agent",
+      });
+    }
+
+    // ------------------------------
+    // APPLY COMMISSION TO EACH PLAN
+    // ------------------------------
+    for(let reg of data){
+      let fare = Number(reg.starting_price);
+       console.log("fare", fare)
+      
+      if (isNaN(fare)) {
+        console.error("Invalid starting_price:", dest.starting_price);
+        continue;
+      }
+
+      const commissionResult = await commissionService.calculateCommission(
+        agent.user_id,
+        "esim",
+        fare
+      );
+
+        reg.starting_price = commissionResult.finalAmount;
+       
+        console.log("fareupadte", fare)
+     }
+
+
 
 
   return res.status(200).json({
     status:true,
     message:"esim searched sucessfully",
-    data: response.data.data
+    data: data
   })
 
 
@@ -177,6 +314,31 @@ const bookingCheckout = async (req, res, next) => {
         const response = await axios.get(LEAMIGO_ENDPOINT,config )
 
         const data = response.data.data
+
+        // Fetch agent details
+    const agent = await User.findOne({
+      where: { user_id: req.user.id },
+    });
+
+    if (!agent) {
+      return res.status(400).json({
+        status: false,
+        message: "Unable to fetch agent",
+      });
+    }
+
+    let fare = data.plan_price
+
+    const response_data = await commissionService.calculateCommission(
+       agent.user_id,
+        "esim",
+        fare
+    )
+
+    let finalFare = response_data.finalAmount;
+
+    data.plan_price = finalFare;
+
 
 
         return res.status(200).json({
@@ -254,6 +416,30 @@ const createBooking = async (req, res,next) => {
 
         const data = response1.data.data
 
+        let fare = data.plan_price;
+
+
+        var agent_data = await User.findOne({
+        where:{
+          user_id:req.user.id
+        }
+       })
+
+
+       if(!agent_data) {
+       return res.status(200).json({
+            status: false,
+            message: "Unable to fetch route",
+          });
+    }
+
+    let response_data = await commissionService.calculateCommission(agent_data.user_id, "esim",fare)
+    
+           
+           let finalFare  = response_data.finalAmount
+
+
+
         console.log("data",data)
 
         const code = data.flag_region || data.location_name?.slice(0, 3).toUpperCase() || '';
@@ -317,7 +503,7 @@ const createBooking = async (req, res,next) => {
             bo_booking_time: moment.utc(new Date()).format("HH:mm:ss"),
             bo_from: data.plan_name,
             bo_destination: "",
-            bo_fare: data.plan_price,
+            bo_fare: finalFare,
             bo_coupon_code: coupon,
             bo_guest_name: guest_name,
             bo_guest_email: email,

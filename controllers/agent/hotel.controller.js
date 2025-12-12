@@ -32,7 +32,8 @@ const hotelv2Service = require("../../services/hotel/hotelv2.service");
 const PaymentService = require("../../services/payments/payment.service");
 const User = require("../../models/users");
 const Wallet = require("../../models/wallet");
-const WalletTransaction = require("../../models/wallet_transaction")
+const WalletTransaction = require("../../models/wallet_transaction");
+const commissionService = require("../../services/agentCommission/commission.service");
 
 const destinationSearch = async (req, res, next) => {
   try {
@@ -244,6 +245,9 @@ const hotelListing = async (req, res, next) => {
     // Start new search process
     let response = await hotelv2Service.startNewSearch(value, req, res);
 
+    
+ 
+
     // If the service handled the response (e.g., for SSE stream initiation later), don't send again
     if (response && !res.headersSent) {
        // Add SSE stream URL to the response if requested
@@ -254,6 +258,8 @@ const hotelListing = async (req, res, next) => {
         }
         return res.status(200).json(response);
     }
+
+   
   } catch (err) {
     console.error("Error fetching hotel list:", err);
     return next(err);
@@ -389,7 +395,64 @@ const hotelDetails = async (req, res, next) => {
     );
     let requestData = await storageService.getSessionRequest(value.session_id);
 
+    // If cached data exists, recalculate commission from original price
     if (hotel_details_session) {
+      const agentCurrencySymbol = await getCurrencySymbol(req.user.currency);
+      
+      // OPTIMIZATION 1: Process all rooms in parallel
+      await Promise.all(
+        (hotel_details_session.rooms || []).map(async (room) => {
+          if (!room.mealPlans?.length) return;
+
+          // Process all meal plans in parallel
+          await Promise.all(
+            room.mealPlans.map(async (plan) => {
+              if (!plan.originalPrice) {
+                console.log("No original price stored for this room", room);
+                return;
+              }
+
+              // Calculate commission
+              let response_data = await commissionService.calculateCommission(
+                req.user.id,
+                "hotel",
+                plan.originalPrice
+              );
+
+              let finalAmount = response_data.finalAmount;
+
+              plan.providerPrice = finalAmount;
+              plan.sumPrice = finalAmount;
+              plan.currency = req.user.currency;
+              plan.currency_symbol = agentCurrencySymbol;
+
+              // Recalculate cancellation policy amounts with commission
+              if (plan.cancellation_policy?.timeline?.length) {
+                const convertedTimeline = await Promise.all(
+                  plan.cancellation_policy.timeline.map(async (item) => {
+                    if (!item.originalAmount) return item;
+
+                    let commissionResult = await commissionService.calculateCommission(
+                      req.user.id,
+                      "hotel",
+                      item.originalAmount
+                    );
+                    
+                    return {
+                      ...item,
+                      currency: req.user.currency,
+                      currency_symbol: agentCurrencySymbol,
+                      amount: commissionResult.finalAmount,
+                    };
+                  })
+                );
+                plan.cancellation_policy.timeline = convertedTimeline;
+              }
+            })
+          );
+        })
+      );
+
       return res.status(200).json({
         status: true,
         message: "Details fetched successfully!",
@@ -402,23 +465,24 @@ const hotelDetails = async (req, res, next) => {
       });
     }
 
-    //get pricing from gloabl search to identify provider and hsid
-    const cachedPricesMap = await storageService.getSearchPrices(requestData._searchContext.searchParams, [value.hotel_id]);
+    // Get pricing from global search to identify provider and hsid
+    const cachedPricesMap = await storageService.getSearchPrices(
+      requestData._searchContext.searchParams,
+      [value.hotel_id]
+    );
 
-    if(Object.keys(cachedPricesMap).length == 0 ){
+    if (Object.keys(cachedPricesMap).length == 0) {
       return res.status(200).json({
-        status : true,
-        message : "Hotel Detail Fetch Failed!"
-      })
+        status: true,
+        message: "Hotel Detail Fetch Failed!",
+      });
     }
 
     const session_hotel = cachedPricesMap[value.hotel_id];
 
     // Get hotel from db
     let hotel = await Hotel.findOne({
-      where: {
-        id: value.hotel_id,
-      },
+      where: { id: value.hotel_id },
       raw: true,
     });
 
@@ -441,13 +505,11 @@ const hotelDetails = async (req, res, next) => {
     if (session_hotel.provider == "rezlive") {
       let rezliveHotelIds = [];
 
-      // Fixed: Use session_hotel instead of hotelFromCache
       const operator_ids = session_hotel.provider_ids;
       if (operator_ids && operator_ids.rezlive) {
         rezliveHotelIds.push(operator_ids.rezlive);
       }
 
-      // Fixed: Use requestData instead of cachedData
       let hotelDetails = await hotelService.getRooms("rezlive", null, {
         checkIn: requestData.checkIn,
         checkOut: requestData.checkOut,
@@ -460,10 +522,359 @@ const hotelDetails = async (req, res, next) => {
 
       room_options = hotelDetails.options;
       filters = hotelDetails.filters;
+      hotel_data.hsid = hotelDetails.session_id;
+      hotel_data.provider_hid = hotelDetails.id;
+    } else if (session_hotel.provider == "tripjack") {
+      let hotelDetails = await hotelService.getRooms(
+        "tripjack",
+        session_hotel.hsid
+      );
+      if (!hotelDetails) {
+        return res.status(200).json({
+          status: false,
+          message: "Unable to fetch rooms",
+        });
+      }
+      room_options = hotelDetails.options;
+      filters = hotelDetails.filters;
+      hotel_data.provider_hid = hotelDetails.id;
+      hotel_data.provider = "tripjack";
+    } else {
+      return res.status(200).json({
+        status: false,
+        message: "Invalid Session Provider",
+      });
+    }
+
+    const agentCurrencySymbol = await getCurrencySymbol(req.user.currency);
+
+    // OPTIMIZATION 2: Batch all currency conversions
+    const conversionRequests = [];
+    const conversionMap = new Map(); // Cache conversion results
+    
+    // Collect all unique currency conversion pairs needed
+    room_options.forEach(room => {
+      room.mealPlans?.forEach(plan => {
+        if (plan.price && plan.currency) {
+          const key = `${plan.currency}_${req.user.currency}_${plan.price}`;
+          if (!conversionMap.has(key)) {
+            conversionRequests.push({
+              key,
+              from: plan.currency,
+              to: req.user.currency,
+              amount: plan.price
+            });
+          }
+        }
+        
+        // Collect cancellation policy conversions
+        plan.cancellation_policy?.timeline?.forEach(item => {
+          if (item.amount && item.currency) {
+            const key = `${item.currency}_${req.user.currency}_${item.amount}`;
+            if (!conversionMap.has(key)) {
+              conversionRequests.push({
+                key,
+                from: item.currency,
+                to: req.user.currency,
+                amount: item.amount
+              });
+            }
+          }
+        });
+      });
+    });
+
+    // OPTIMIZATION 3: Execute all conversions in parallel
+    if (conversionRequests.length > 0) {
+      const conversionResults = await Promise.all(
+        conversionRequests.map(req => 
+          convertCurrency(req.from, req.to, req.amount)
+            .then(result => ({ key: req.key, result }))
+        )
+      );
+      
+      // Build conversion cache
+      conversionResults.forEach(({ key, result }) => {
+        conversionMap.set(key, result);
+      });
+    }
+
+    // OPTIMIZATION 4: Batch commission calculations
+    const commissionRequests = [];
+    const commissionMap = new Map();
+    
+    // Collect all unique commission calculation amounts
+    conversionMap.forEach((convertedAmount, key) => {
+      const commKey = `${req.user.id}_hotel_${convertedAmount}`;
+      if (!commissionMap.has(commKey)) {
+        commissionRequests.push({
+          key: commKey,
+          userId: req.user.id,
+          type: "hotel",
+          amount: convertedAmount
+        });
+      }
+    });
+
+    // Execute all commission calculations in parallel
+    if (commissionRequests.length > 0) {
+      const commissionResults = await Promise.all(
+        commissionRequests.map(req =>
+          commissionService.calculateCommission(req.userId, req.type, req.amount)
+            .then(result => ({ key: req.key, result }))
+        )
+      );
+      
+      // Build commission cache
+      commissionResults.forEach(({ key, result }) => {
+        commissionMap.set(key, result);
+      });
+    }
+
+    // OPTIMIZATION 5: Apply cached results to all rooms in parallel
+    await Promise.all(
+      room_options.map(async (room) => {
+        if (!room.mealPlans?.length) return;
+
+        await Promise.all(
+          room.mealPlans.map(async (plan) => {
+            if (!plan.price) {
+              console.log("No price for this room", room);
+              return;
+            }
+
+            // Get converted amount from cache
+            const convKey = `${plan.currency}_${req.user.currency}_${plan.price}`;
+            const agentCurrencyAmount = conversionMap.get(convKey);
+
+            if (!agentCurrencyAmount) {
+              console.error("Conversion not found in cache:", convKey);
+              return;
+            }
+
+            // Store original price
+            plan.originalPrice = agentCurrencyAmount;
+
+            // Get commission from cache
+            const commKey = `${req.user.id}_hotel_${agentCurrencyAmount}`;
+            const response_data = commissionMap.get(commKey);
+
+            if (!response_data) {
+              console.error("Commission not found in cache:", commKey);
+              return;
+            }
+
+            let finalAmount = response_data.finalAmount;
+
+            plan.providerPrice = finalAmount;
+            plan.sumPrice = finalAmount;
+            plan.currency = req.user.currency;
+            plan.currency_symbol = agentCurrencySymbol;
+
+            // Process cancellation policy using cached values
+            if (plan.cancellation_policy?.timeline?.length) {
+              plan.cancellation_policy.timeline = plan.cancellation_policy.timeline.map(item => {
+                const itemConvKey = `${item.currency}_${req.user.currency}_${item.amount}`;
+                const convertedAmount = conversionMap.get(itemConvKey);
+                
+                if (!convertedAmount) return item;
+
+                const itemCommKey = `${req.user.id}_hotel_${convertedAmount}`;
+                const commissionResult = commissionMap.get(itemCommKey);
+                
+                if (!commissionResult) return item;
+
+                return {
+                  ...item,
+                  currency: req.user.currency,
+                  currency_symbol: agentCurrencySymbol,
+                  amount: commissionResult.finalAmount,
+                  originalAmount: convertedAmount,
+                };
+              });
+            }
+          })
+        );
+      })
+    );
+
+    // Store hotel details in session
+    await storageService.storeSessionHotelDetails(
+      value.session_id,
+      value.hotel_id,
+      { ...hotel_data, rooms: room_options, filters: filters }
+    );
+
+    return res.status(200).json({
+      status: true,
+      message: "Details fetched successfully!",
+      data: {
+        requestData: requestData,
+        hotel: hotel_data,
+        rooms: room_options ?? [],
+        filters: filters ?? [],
+      },
+    });
+  } catch (err) {
+    console.error("Error fetching hotel details:", err);
+    next(err);
+  }
+};
+
+const rooms = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      session_id: Joi.string().required(),
+      hotel_id: Joi.number().integer().positive().required(),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+
+    if (error) {
+      const errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: errors,
+      });
+    }
+
+    // Check if available in redis
+    let hotel_details_session = await storageService.getSessionHotelDetails(
+      value.session_id,
+      value.hotel_id
+    );
+    let requestData = await storageService.getSessionRequest(value.session_id);
+
+    // If cached data exists, recalculate commission from original price
+    if (hotel_details_session) {
+      if(hotel_details_session.user_id == req.user.id) {
+        const agentCurrencySymbol = await getCurrencySymbol(req.user.currency);
+        
+        // Process all rooms in parallel
+        await Promise.all(
+          (hotel_details_session.rooms || []).map(async (room) => {
+            if (!room.mealPlans?.length) return;
+
+            // Process all meal plans in parallel
+            await Promise.all(
+              room.mealPlans.map(async (plan) => {
+                if (!plan.originalPrice) {
+                  console.log("No original price stored for this room", room);
+                  return;
+                }
+
+                // Calculate commission
+                let response_data = await commissionService.calculateCommission(
+                  req.user.id,
+                  "hotel",
+                  plan.originalPrice
+                );
+
+                let finalAmount = response_data.finalAmount;
+
+                plan.providerPrice = finalAmount;
+                plan.sumPrice = finalAmount;
+                plan.currency = req.user.currency;
+                plan.currency_symbol = agentCurrencySymbol;
+
+                // Recalculate cancellation policy amounts with commission
+                if (plan.cancellation_policy?.timeline?.length) {
+                  const convertedTimeline = await Promise.all(
+                    plan.cancellation_policy.timeline.map(async (item) => {
+                      if (!item.originalAmount) return item;
+
+                      let commissionResult = await commissionService.calculateCommission(
+                        req.user.id,
+                        "hotel",
+                        item.originalAmount
+                      );
+                      
+                      return {
+                        ...item,
+                        currency: req.user.currency,
+                        currency_symbol: agentCurrencySymbol,
+                        amount: commissionResult.finalAmount,
+                      };
+                    })
+                  );
+                  plan.cancellation_policy.timeline = convertedTimeline;
+                }
+              })
+            );
+          })
+        );
+        
+        return res.status(200).json({
+          status: true,
+          message: "Details fetched successfully!",
+          data: {
+            rooms: hotel_details_session.rooms ?? [],
+            filters: hotel_details_session.filters ?? [],
+          },
+        });
+      }
+    }
+
+    //get pricing from gloabl search to identify provider and hsid
+    const cachedPricesMap = await storageService.getSearchPrices(requestData._searchContext.searchParams, [value.hotel_id]);
+
+    if (Object.keys(cachedPricesMap).length == 0) {
+      return res.status(200).json({
+        status: false,
+        message: "Hotel Detail Fetch Failed!"
+      })
+    }
+
+    console.log("session hoetel", cachedPricesMap);
+
+    const session_hotel = cachedPricesMap[value.hotel_id];
+
+
+    let hotel_data = await Hotel.findOne({
+      where: {
+        id: value.hotel_id,
+      },
+      raw: true,
+    });
+
+    if (!hotel_data) {
+      return res.status(200).json({
+        status: false,
+        message: "Invalid Hotel Id",
+      });
+    }
+
+
+    let room_options = [];
+    let filters = [];
+
+    if (session_hotel.provider == "rezlive") {
+      let rezliveHotelIds = [];
+      console.log("ids", session_hotel, requestData);
+
+      rezliveHotelIds.push(session_hotel.hsid);
+
+      // Fixed: Use requestData instead of cachedData
+      let hotelDetails = await hotelService.getRooms("rezlive", null, {
+        checkIn: requestData.checkIn,
+        checkOut: requestData.checkOut,
+        hotelIds: rezliveHotelIds,
+        rooms: requestData.rooms,
+        countryCode: requestData.country_code,
+        cityCode: requestData._searchContext.searchCity.provider_city_id,
+        guestNationality: requestData.guest_nationality,
+      });
+
+      console.log("hotel Details", hotelDetails);
+
+      room_options = hotelDetails.options;
+      filters = hotelDetails.filters;
 
       // Fixed: Update session_hotel instead of cachedData
       hotel_data.hsid = hotelDetails.session_id;
       hotel_data.provider_hid = hotelDetails.id;
+      hotel_data.provider = "rezlive";
     } else if (session_hotel.provider == "tripjack") {
       let hotelDetails = await hotelService.getRooms(
         "tripjack",
@@ -486,63 +897,170 @@ const hotelDetails = async (req, res, next) => {
         message: "Invalid Session Provider",
       });
     }
+
     const agentCurrencySymbol = await getCurrencySymbol(req.user.currency);
 
-    for (const room of room_options) {
-      if (!room.mealPlans?.length) continue;
-
-      // Process meal plans in parallel for each room
-      await Promise.all(
-        room.mealPlans.map(async (plan) => {
-          if (!plan.price) {
-            console.log("No price for this room", room);
-            return;
+    // OPTIMIZATION: Batch all currency conversions
+    const conversionRequests = [];
+    const conversionMap = new Map(); // Cache conversion results
+    
+    // Collect all unique currency conversion pairs needed
+    room_options.forEach(room => {
+      room.mealPlans?.forEach(plan => {
+        if (plan.price && plan.currency) {
+          const key = `${plan.currency}_${req.user.currency}_${plan.price}`;
+          if (!conversionMap.has(key)) {
+            conversionRequests.push({
+              key,
+              from: plan.currency,
+              to: req.user.currency,
+              amount: plan.price
+            });
           }
-
-          // Convert currency
-          const agentCurrencyAmount = await convertCurrency(
-            plan.currency,
-            req.user.currency,
-            plan.price
-          );
-          plan.providerPrice = plan.price;
-          plan.sumPrice = agentCurrencyAmount;
-          plan.currency = req.user.currency;
-          plan.currency_symbol = agentCurrencySymbol;
-
-          // Convert cancellation policy amounts in parallel
-          if (plan.cancellation_policy?.timeline?.length) {
-            const convertedTimeline = await Promise.all(
-              plan.cancellation_policy.timeline.map(async (item) => ({
-                ...item,
-                currency: req.user.currency,
-                currency_symbol: agentCurrencySymbol,
-                amount: await convertCurrency(
-                  item.currency,
-                  req.user.currency,
-                  item.amount
-                ),
-              }))
-            );
-            plan.cancellation_policy.timeline = convertedTimeline;
+        }
+        
+        // Collect cancellation policy conversions
+        plan.cancellation_policy?.timeline?.forEach(item => {
+          if (item.amount && item.currency) {
+            const key = `${item.currency}_${req.user.currency}_${item.amount}`;
+            if (!conversionMap.has(key)) {
+              conversionRequests.push({
+                key,
+                from: item.currency,
+                to: req.user.currency,
+                amount: item.amount
+              });
+            }
           }
-        })
+        });
+      });
+    });
+
+    // Execute all conversions in parallel
+    if (conversionRequests.length > 0) {
+      const conversionResults = await Promise.all(
+        conversionRequests.map(req => 
+          convertCurrency(req.from, req.to, req.amount)
+            .then(result => ({ key: req.key, result }))
+        )
       );
+      
+      // Build conversion cache
+      conversionResults.forEach(({ key, result }) => {
+        conversionMap.set(key, result);
+      });
     }
+
+    // OPTIMIZATION: Batch commission calculations
+    const commissionRequests = [];
+    const commissionMap = new Map();
+    
+    // Collect all unique commission calculation amounts
+    conversionMap.forEach((convertedAmount, key) => {
+      const commKey = `${req.user.id}_hotel_${convertedAmount}`;
+      if (!commissionMap.has(commKey)) {
+        commissionRequests.push({
+          key: commKey,
+          userId: req.user.id,
+          type: "hotel",
+          amount: convertedAmount
+        });
+      }
+    });
+
+    // Execute all commission calculations in parallel
+    if (commissionRequests.length > 0) {
+      const commissionResults = await Promise.all(
+        commissionRequests.map(req =>
+          commissionService.calculateCommission(req.userId, req.type, req.amount)
+            .then(result => ({ key: req.key, result }))
+        )
+      );
+      
+      // Build commission cache
+      commissionResults.forEach(({ key, result }) => {
+        commissionMap.set(key, result);
+      });
+    }
+
+    // Apply cached results to all rooms in parallel
+    await Promise.all(
+      room_options.map(async (room) => {
+        if (!room.mealPlans?.length) return;
+
+        await Promise.all(
+          room.mealPlans.map(async (plan) => {
+            if (!plan.price) {
+              console.log("No price for this room", room);
+              return;
+            }
+
+            // Get converted amount from cache
+            const convKey = `${plan.currency}_${req.user.currency}_${plan.price}`;
+            const agentCurrencyAmount = conversionMap.get(convKey);
+
+            if (!agentCurrencyAmount) {
+              console.error("Conversion not found in cache:", convKey);
+              return;
+            }
+
+            // Store original price
+            plan.originalPrice = agentCurrencyAmount;
+
+            // Get commission from cache
+            const commKey = `${req.user.id}_hotel_${agentCurrencyAmount}`;
+            const response_data = commissionMap.get(commKey);
+
+            if (!response_data) {
+              console.error("Commission not found in cache:", commKey);
+              return;
+            }
+
+            let finalAmount = response_data.finalAmount;
+
+            plan.providerPrice = finalAmount;
+            plan.sumPrice = finalAmount;
+            plan.currency = req.user.currency;
+            plan.currency_symbol = agentCurrencySymbol;
+
+            // Process cancellation policy using cached values
+            if (plan.cancellation_policy?.timeline?.length) {
+              plan.cancellation_policy.timeline = plan.cancellation_policy.timeline.map(item => {
+                const itemConvKey = `${item.currency}_${req.user.currency}_${item.amount}`;
+                const convertedAmount = conversionMap.get(itemConvKey);
+                
+                if (!convertedAmount) return item;
+
+                const itemCommKey = `${req.user.id}_hotel_${convertedAmount}`;
+                const commissionResult = commissionMap.get(itemCommKey);
+                
+                if (!commissionResult) return item;
+
+                return {
+                  ...item,
+                  currency: req.user.currency,
+                  currency_symbol: agentCurrencySymbol,
+                  amount: commissionResult.finalAmount,
+                  originalAmount: convertedAmount,
+                };
+              });
+            }
+          })
+        );
+      })
+    );
 
     // Store hotel details in session
     let stored = await storageService.storeSessionHotelDetails(
       value.session_id,
       value.hotel_id,
-      { ...hotel_data, rooms: room_options, filters: filters }
+      { ...hotel_data, rooms: room_options, filters: filters, user_id : req.user.id }
     );
 
     return res.status(200).json({
       status: true,
       message: "Details fetched successfully!",
       data: {
-        requestData: requestData,
-        hotel: hotel_data,
         rooms: room_options ?? [],
         filters: filters ?? [],
       },
@@ -594,7 +1112,7 @@ const getCancellationPolicy = async (req, res, next) => {
       console.error("Error in getCancellationPolicy function:", err);
     }
 
-    // Process currency conversion for rules if they exist
+    // Process currency conversion AND commission for rules if they exist
     if (
       cancellationPolicy?.timeline &&
       Array.isArray(cancellationPolicy.timeline)
@@ -602,38 +1120,50 @@ const getCancellationPolicy = async (req, res, next) => {
       const userCurrency = req.user?.currency;
 
       if (userCurrency) {
-        // Use Promise.all for concurrent currency conversions
-        const currencyPromises = cancellationPolicy.timeline.map(
-          async (rule) => {
-            if (rule.currency !== userCurrency && rule.amount) {
-              try {
-                const [convertedAmount, currencySymbol] = await Promise.all([
-                  convertCurrency(rule.currency, userCurrency, rule.amount),
-                  getCurrencySymbol(userCurrency),
-                ]);
-
-                return {
-                  ...rule,
-                  amount: convertedAmount,
-                  currency: userCurrency,
-                  currency_symbol: currencySymbol,
-                };
-              } catch (conversionError) {
-                console.error(
-                  "Currency conversion failed for rule:",
-                  rule,
-                  conversionError
-                );
-                // Return original rule if conversion fails
-                return rule;
-              }
+        const agentCurrencySymbol = await getCurrencySymbol(userCurrency);
+        
+        // Use Promise.all for concurrent processing
+        const processedTimeline = await Promise.all(
+          cancellationPolicy.timeline.map(async (rule) => {
+            if (!rule.amount) {
+              return rule;
             }
-            return rule;
-          }
+
+            try {
+              // Step 1: Convert currency
+              const convertedAmount = await convertCurrency(
+                rule.currency,
+                userCurrency,
+                rule.amount
+              );
+
+              // Step 2: Apply commission (like in hotelDetails)
+              const commissionResult = await commissionService.calculateCommission(
+                req.user.id,
+                "hotel",
+                convertedAmount
+              );
+
+              return {
+                ...rule,
+                amount: commissionResult.finalAmount, // Final amount with commission
+                originalAmount: convertedAmount, // Store base amount for recalculation
+                currency: userCurrency,
+                currency_symbol: agentCurrencySymbol,
+              };
+            } catch (error) {
+              console.error(
+                "Processing failed for rule:",
+                rule,
+                error
+              );
+              // Return original rule if processing fails
+              return rule;
+            }
+          })
         );
 
-        // Wait for all currency conversions to complete
-        cancellationPolicy.timeline = await Promise.all(currencyPromises);
+        cancellationPolicy.timeline = processedTimeline;
       }
     }
 
@@ -649,7 +1179,7 @@ const getCancellationPolicy = async (req, res, next) => {
       data: cancellationPolicy,
     });
   } catch (err) {
-    console.error("Error in preBooking function:", err);
+    console.error("Error in getCancellationPolicy function:", err);
 
     // Return appropriate error response based on error type
     if (err.name === "ValidationError") {
@@ -667,6 +1197,9 @@ const getCancellationPolicy = async (req, res, next) => {
     });
   }
 };
+
+
+
 
 const preBooking = async (req, res, next) => {
   try {
@@ -808,41 +1341,65 @@ const preBooking = async (req, res, next) => {
     // Extract price information from unified response format
     const beforePrice = parseFloat(preBookingResponse.before_price) || 0;
     const afterPrice = parseFloat(preBookingResponse.after_price) || 0;
-    const difference = parseFloat(preBookingResponse.difference) || 0;
+    const providerDifference = parseFloat(preBookingResponse.difference) || 0;
     const sourceCurrency = preBookingResponse.currency || "AED";
 
-    let convertedPrice = 0;
+    let convertedBeforePrice = 0;
+    let convertedAfterPrice = 0;
+    let finalBeforePriceWithCommission = 0;
+    let finalAfterPriceWithCommission = 0;
     let changedPrice = 0;
     let changedType = "none";
 
     try {
-      // Convert main price (using after_price as the final price)
-      convertedPrice = await convertCurrency(
+      // Convert provider prices to agent currency
+      convertedBeforePrice = await convertCurrency(
+        sourceCurrency,
+        req.user?.currency || sourceCurrency,
+        beforePrice
+      );
+      
+      convertedAfterPrice = await convertCurrency(
         sourceCurrency,
         req.user?.currency || sourceCurrency,
         afterPrice
       );
 
-      // Handle price changes
-      if (difference !== 0) {
-        if (difference > 0) {
-          changedType = "INCREASE";
-        } else if (difference < 0) {
-          changedType = "DECREASE";
-        }
+      // Calculate commission on BOTH before and after prices
+      const beforeCommissionResult = await commissionService.calculateCommission(
+        req.user.id,
+        "hotel",
+        convertedBeforePrice
+      );
+      finalBeforePriceWithCommission = beforeCommissionResult.finalAmount;
 
-        const absoluteDifference = Math.abs(difference);
-        changedPrice = await convertCurrency(
-          sourceCurrency,
-          req.user?.currency || sourceCurrency,
-          absoluteDifference
-        );
+      const afterCommissionResult = await commissionService.calculateCommission(
+        req.user.id,
+        "hotel",
+        convertedAfterPrice
+      );
+      finalAfterPriceWithCommission = afterCommissionResult.finalAmount;
+
+      // Now calculate the REAL difference (comparing apples to apples - both with commission)
+      const actualDifference = finalAfterPriceWithCommission - finalBeforePriceWithCommission;
+
+      if (actualDifference > 0) {
+        changedType = "INCREASE";
+        changedPrice = actualDifference;
+      } else if (actualDifference < 0) {
+        changedType = "DECREASE";
+        changedPrice = Math.abs(actualDifference);
+      } else {
+        changedType = "none";
+        changedPrice = 0;
       }
-    } catch (currencyError) {
-      console.error("Currency conversion error:", currencyError);
-      // Fallback to original prices if conversion fails
-      convertedPrice = afterPrice;
-      changedPrice = Math.abs(difference);
+
+    } catch (error) {
+      console.error("Price calculation error:", error);
+      // Fallback to provider prices if calculation fails
+      finalBeforePriceWithCommission = beforePrice;
+      finalAfterPriceWithCommission = afterPrice;
+      changedPrice = Math.abs(providerDifference);
     }
 
     // Get currency symbol
@@ -850,18 +1407,25 @@ const preBooking = async (req, res, next) => {
       req.user?.currency || sourceCurrency
     );
 
+    // Update selectedRoom with recalculated commission price
+    selectedRoom.providerPrice = finalAfterPriceWithCommission;
+    selectedRoom.sumPrice = finalAfterPriceWithCommission;
+    selectedRoom.currency = req.user?.currency || sourceCurrency;
+    selectedRoom.currency_symbol = currencySymbol;
+
     // Build booking object
     const bookingObj = {
       requestData: requestData,
-      converted_price: convertedPrice,
+      converted_price: finalAfterPriceWithCommission,
       converted_currency: currencySymbol,
       converted_difference: changedPrice,
       changed_type: changedType,
       hotelName: hotelDetails.name,
       hotel_details: hotelDetails,
       room: selectedRoom,
-      original_price: afterPrice,
-      before_price: beforePrice,
+      original_price: afterPrice, // Provider's original price
+      before_price: finalBeforePriceWithCommission, // With commission
+      after_price: finalAfterPriceWithCommission, // With commission
       provider: hotelDetails.provider,
       hsid: hotelDetails.hsid,
       provider_hid: hotelDetails.provider_hid,
@@ -903,7 +1467,7 @@ const preBooking = async (req, res, next) => {
           check_out: requestData.checkOut,
         },
         hotel_details: hotelDetails,
-        price: convertedPrice,
+        price: finalAfterPriceWithCommission,
         currency: currencySymbol,
         changed_type: changedType,
         difference: changedPrice,
@@ -3058,5 +3622,6 @@ module.exports = {
   getSessionHotelPricing,
   getFeaturedTrendingPopular,
   streamPriceUpdates,
-  getPaginatedHotels
+  getPaginatedHotels,
+  rooms
 };

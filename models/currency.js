@@ -4,6 +4,7 @@ const { sequelize } = require("./index");
 //   getCurrencySymbol,
 //   getExchangeRate,
 // } = require("../helpers/redis.helper");
+
 const Currency = sequelize.define(
   "Currency",
   {
@@ -26,25 +27,26 @@ const Currency = sequelize.define(
       allowNull: false,
     },
     cur_exchange_rate: {
-      type: DataTypes.FLOAT,
-      allowNull: false,
+      type: DataTypes.DECIMAL(10, 2),
+      allowNull: true,
     },
     cur_global: {
-      type: DataTypes.BOOLEAN,
-      defaultValue: false,
+      type: DataTypes.TINYINT(1),
+      defaultValue: 0,
       allowNull: false,
+      comment: "0 = not global, 1 = global",
     },
     createdAt: {
       type: DataTypes.DATE,
-      defaultValue: DataTypes.NOW,
+      allowNull: true,
     },
     updatedAt: {
       type: DataTypes.DATE,
-      defaultValue: DataTypes.NOW,
+      allowNull: true,
     },
   },
   {
-    tableName: "currencies",
+    tableName: "currencies1",
     timestamps: true,
   },
 );

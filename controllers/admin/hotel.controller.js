@@ -11,6 +11,7 @@ const {sequelize} = require("../../models/index")
 const hotelNotificationService = require("../../services/hotel/hotel.notification.service");
 const User = require("../../models/users");
 const hotelService = require("../../services/hotel/hotel.service");
+const { termsAndConditions } = require("../../config/hotel.config");
 
 
 const getHotelBookingList = async (req, res, next) => {
@@ -285,12 +286,12 @@ const getHotelList = async (req, res, next) => {
 }
 
 
-const getHotelBookingDetails = async (req, res, next) =>{
+const getHotelBookingDetails = async (req, res, next) => {
   try {
     const schema = Joi.object({
-      bookingId: Joi.number().required()
-    })
-
+      bookingId: Joi.number().required(), // bo_id
+    });
+    
     const { error, value } = schema.validate(req.body, { abortEarly: false });
     
     if (error) {
@@ -300,55 +301,55 @@ const getHotelBookingDetails = async (req, res, next) =>{
         data: error.details.map((el) => el.message),
       });
     }
-
+    
     const booking = await Booking.findOne({
-      where:{
-        bo_id:value.bookingId,
-        bo_type:"hotel",
+      where: {
+        bo_id: value.bookingId,
+        bo_type: "hotel",
       },
-      include:[
+      include: [
         {
-          model:HotelBooking,
-          as:"hotelBooking"
+          model: HotelBooking,
+          as: "hotelBooking",
         },
         {
-          model:User,
-          as:"users",
-          attributes:[
+          model: User,
+          as: "users",
+          attributes: [
             "user_id",
             "user_fname",
             "user_lname",
             "user_email",
-            "user_company_name"
-          ]
-        }
-      ]
+            "user_company_name",
+          ],
+        },
+      ],
     });
-
-
-    if(!booking){
+    
+    if (!booking) {
       return res.status(404).json({
         status: false,
         message: "Booking not found or not a hotel booking",
-      })
+      });
     }
-
-    console.log("Bookings", booking);
-
-     let hotel_booking = booking.hotelBooking;
+    
+    console.log("Bookings:", booking);
+    
+    let hotel_booking = booking.hotelBooking;
     let allow_booking_on_provider = false;
     let expires_at = null;
     let remaining_seconds = null;
-
-
+    
     if(hotel_booking){
-       let provider_booking = hotel_booking.hb_provider_booking_details;
-
-       if(provider_booking){
-        if(provider_booking.provider_booking_created  == false){
-          expires_at = provider_booking.pre_booking_session.expires_at;
-
-           if(expires_at){
+      let provider_booking = hotel_booking.hb_provider_booking_details;
+      
+      if(provider_booking){
+        if(provider_booking.provider_booking_created == false){
+          if(provider_booking.pre_booking_session){
+            // Check if expires_at exists and is still valid
+            expires_at = provider_booking.pre_booking_session.expires_at;
+            
+            if(expires_at){
               const expirationTime = new Date(expires_at).getTime();
               const currentTime = Date.now();
               
@@ -359,10 +360,14 @@ const getHotelBookingDetails = async (req, res, next) =>{
                 remaining_seconds = Math.floor((expirationTime - currentTime) / 1000);
               }
             }
-
-            const bookingData = booking.toJSON();
-
-            return res.status(200).json({
+          }
+        }
+      }
+    }
+    
+    const bookingData = booking.toJSON();
+    
+    return res.status(200).json({
       status: true,
       message: "Hotel booking details fetched successfully",
       data: {
@@ -372,22 +377,542 @@ const getHotelBookingDetails = async (req, res, next) =>{
         remaining_seconds
       }
     });
+    
+  } catch (e) {
+    console.error("Error in getHotelBookingDetails:", e);
+    next(e);
+  }
+};
 
+const providerBookingConfirmation = async(req,res,next) => {
+  try{
+    const schema = Joi.object({
+      bookingId: Joi.number().required(), // bo_id
+      confirmation : Joi.boolean().required()
+    });
+    
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+    
+    if (error) {
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: error.details.map((el) => el.message),
+      });
+    }
+
+    let booking = await HotelBooking.findOne({
+      where : {
+        bo_id  : value.bookingId
+      }
+    })
+
+    if(!booking){
+      return res.status(200).json({
+        status : false
+      })
+    }
+
+    let provider_booking = booking.hb_provider_booking_details;
+    if(provider_booking){
+      if(provider_booking.provider_booking_created == false){
+        if(provider_booking.pre_booking_session){
+          if(value.confirmation == true){
+            console.log("booking created");
+            provider_booking_res = await hotelService.createBooking(
+            "rezlive",
+            provider_booking.pre_booking_session.pre_booking_id,
+            provider_booking.pre_booking_session.hsid,
+            provider_booking.pre_booking_session.booking_id,
+            provider_booking.pre_booking_session.check_in,
+            provider_booking.pre_booking_session.check_out,
+            provider_booking.pre_booking_session.nationality,
+            provider_booking.pre_booking_session.country_code,
+            provider_booking.pre_booking_session.city_id,
+            provider_booking.pre_booking_session.provider_hotel_id,
+            provider_booking.pre_booking_session.hotel_name,
+            provider_booking.pre_booking_session.hotel_address,
+            provider_booking.pre_booking_session.room,
+            provider_booking.pre_booking_session.guests
+          );
+
+          if (provider_booking_res.booking_status != "Fail" || provider_booking_res.booking_status != "Rejected") {
+            // Update booking with Rezlive details within transaction
+            await Booking.update(
+              {
+                bo_assigned_price: provider_booking_res.booking_price,
+                bo_assigned_currency: provider_booking_res.booking_currency,
+                bo_extra_info: provider_booking_res,
+              },
+              {
+                where: { bo_id: booking.bo_id },
+               // transaction: t,
+              }
+            );
+
+            // Update hotel booking with provider details within transaction
+            await HotelBooking.update(
+              {
+                hb_provider: "rezlive",
+                hb_status: "Confirmed",
+                hb_supplier_status: "Confirmed",
+                hb_provider_booking_details: provider_booking_res,
+              },
+              {
+                where: { hb_id: booking.hb_id },
+                //transaction: t,
+              }
+            );
+          } else {
+            return res.status(200).json({
+              status : false,
+              message : "Unable to update booking!"
+            })
+            console.warn("Rezlive booking creation returned null/undefined");
+          }
+          }else{
+            booking.hb_provider_booking_details=null;
+            await booking.save();
+          }
         }
-       }
+      }
+    }
+
+    return res.status(200).json({
+      status : true,
+      message : "Provider booking updated!"
+    })
+  }catch(e){
+    next(e);
+  }
+}
+
+
+const updateHotelBookingetails = async(req, res,next) => {
+  const t= await sequelize.transaction();
+
+  try {
+
+    const schema = Joi.object({
+       bookingId: Joi.number().required(),
+      // fare: Joi.number().required(),
+      // currency: Joi.string().required(),
+      // checkInDate: Joi.date().iso().required(),
+      // checkOutDate: Joi.date().iso().required(),
+      reference_number: Joi.string().allow("", null).optional(),
+      comment: Joi.string().allow("", null).optional(),
+      hotel_voucher_number: Joi.string().allow("", null),
+      pr_booking_id: Joi.string().allow("", null),
+      hb_provider: Joi.string().allow("", null),
+     
+      hb_guest_names: Joi.array().items(
+        Joi.object({
+          type: Joi.string().valid("adult", "child").required(),
+          firstName: Joi.string().required("First name is required for all guests"),
+          lastName: Joi.string().required("Last name is required for all guests"),
+          
+          // Salutation is required for adults, optional for children
+          salutation: Joi.when('type', {
+            is: 'adult',
+            then: Joi.string().required("Salutation is required for adults"),
+            otherwise: Joi.string().allow("", null).optional()
+          }),
+          
+          passport: Joi.string().allow("", null).optional(),
+          pancard: Joi.string().allow("", null).optional(),
+          
+          // Age is required for child type, optional for adult
+       age: Joi.when('type', {
+  is: 'child',
+  then: Joi.number()
+    .min(0)
+    .max(17)
+    .required("Age is required for children"),
+  otherwise: Joi.number().allow("", null).optional()
+})
+        })
+      ).required("Guest names are required"),
+      assignedPrice: Joi.number().required(),
+
+      assignedCurrency: Joi.string().required(),
+      hb_supplier_status: Joi.string().valid("Confirmed", "Vouchered", "Cancelled", "Hold", "Pending").required(),
+      hb_check_in_time: Joi.string().allow("", null).optional(),
+      hb_check_out_time: Joi.string().allow("", null).optional(),
+      hb_policy: Joi.object().allow(null).optional(),
+    });
+
+
+     const { error, value } = schema.validate(req.body, { abortEarly: false });
+
+    if (error) {
+      await t.rollback();
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: error.details.map((el) => el.message),
+      });
     }
 
 
+    const booking = await Booking.findOne({
+      where:{
+         bo_id: value.bookingId, bo_type: "hotel"
+      },
+      include:[
+         {
+          model: HotelBooking,
+          as: "hotelBooking",
+          required: true,
+          where: { bo_id: value.bookingId },
+        },
+      ],
+      transaction: t,
+    });
+
+
+     if (!booking) {
+      await t.rollback();
+      return res
+        .status(404)
+        .json({ status: false, message: "Invalid Booking" });
+    }
+
+
+
+    const user = await User.findOne({
+        where: {
+          user_id: booking.bo_user_id,
+        },
+    })
+
+
+     if (!user || !user.user_email) {
+        console.error(
+          "Agent not found or missing email for booking:",
+          booking.bo_booking_id
+        );
+        return; 
+      }
+
+
+      const hotelBooking = await HotelBooking.findOne({
+      where: { bo_id: value.bookingId },
+    });
+    if (!hotelBooking) {
+      await t.rollback();
+      return res
+        .status(404)
+        .json({ status: false, message: "Hotel booking data not found" });
+    }
+
+if (!hotelBooking) {
+      await t.rollback();
+      return res
+        .status(404)
+        .json({ status: false, message: "Hotel booking data not found" });
+    }
+
+
+    let confirmation_mail = false;
+    let voucher_mail = false;
+    let voucher_update_mail = false;
+
+
+
+    if(value.hb_provider){
+      if(!hotelBooking.hb_provider){
+        confirmation_mail = true;
+
+        console.log("confirmation_mail", confirmation_mail);
+      }
+    }
+
+
+    if(value.hotel_voucher_number) {
+      const existingVoucher = hotelBooking.hb_hotel_voucher_number;
+
+      if(!existingVoucher || existingVoucher === "" || existingVoucher=== "null"){
+        voucher_mail = true;
+
+          console.log("voucher_mail", voucher_mail);
+      }
+      else if(existingVoucher !== value.hotel_voucher_number){
+        voucher_update_mail = true;
+        console.log("voucher_update_mail", voucher_update_mail);
+      }
+
+      hotelBooking.hb_hotel_voucher_number = value.hotel_voucher_number;
+    }
+
+    if(value.hotel_voucher_number?.trim()){
+      // Priority: Vouchered
+      hotelBooking.hb_status = "Vouchered";
+
+    }else if(
+        value.hb_provider &&
+      value.assignedPrice &&
+      value.assignedCurrency &&
+      value.pr_booking_id
+    ){
+      // Only set Confirmed if voucher not present
+      hotelBooking.hb_status = "Confirmed";
+    }
+
+      booking.bo_partner_ref_id = value.reference_number;
+    booking.bo_comment = value.comment;
+    booking.bo_assigned_price = value.assignedPrice;
+    booking.bo_assigned_currency = value.assignedCurrency;
+
+
+    
+    hotelBooking.hb_hotel_voucher_number = value.hotel_voucher_number;
+    hotelBooking.hb_provider = value.hb_provider;
+    hotelBooking.pr_booking_id = value.pr_booking_id;
+    hotelBooking.hb_supplier_status = value.hb_supplier_status;
+    hotelBooking.hb_check_in_time = value.hb_check_in_time;
+    hotelBooking.hb_check_out_time = value.hb_check_out_time;
+    hotelBooking.hb_policy = value.hb_policy;
+    hotelBooking.hb_guest_names = value.hb_guest_names;
+
+
+       await booking.save({ transaction: t });
+    await hotelBooking.save({ transaction: t });
+
+
+      // Get the updated booking record with associated data
+    const updatedBooking = await Booking.findOne({
+      where: { bo_id: value.bookingId },
+      include: [
+        {
+          model: HotelBooking,
+          as: "hotelBooking",
+          where: { bo_id: value.bookingId },
+        },
+      ],
+      transaction: t,
+    });
+
+      const bookingData = {
+      bo_booking_id: updatedBooking.bo_booking_id,
+      hb_hotel_voucher_number: updatedBooking.hotelBooking.hb_hotel_voucher_number,
+      guest_name: updatedBooking.hotelBooking.hb_guest_names[0].firstName + " " + updatedBooking.hotelBooking.hb_guest_names[0].lastName,
+      guest_count: updatedBooking.hotelBooking.hb_guest_names.length - 1,
+      bo_destination: updatedBooking.bo_destination,
+      address: updatedBooking.hotelBooking?.hb_hotel_details?.address ?? "N/A",
+      check_in_date: updatedBooking.hotelBooking?.hb_check_in_date,
+      check_in_time: updatedBooking.hotelBooking.hb_check_in_time,
+      check_out_date: updatedBooking.hotelBooking?.hb_check_out_date,
+      check_out_time: updatedBooking.hotelBooking.hb_check_out_time,
+      room_count: updatedBooking.hotelBooking.hb_room_count,
+      room_type: updatedBooking.hotelBooking.hb_room_details?.rooms?.[0]?.room_name ?? "N/A",
+      boardBasis: updatedBooking.hotelBooking.hb_room_details?.plan ?? "N/A",
+      agentRefId: updatedBooking.bo_partner_ref_id,
+      free_cancellation: updatedBooking.hotelBooking.hb_free_cancellation_available ?? false,
+      cancel_policy: updatedBooking.hotelBooking.hb_cancel_policy?.timeline ?? [],
+      policy: updatedBooking.hotelBooking.hb_policy ?? {},
+      termsAndConditions: termsAndConditions
+    };
+
+
+
+ 
+
+    if  (confirmation_mail) {
+ 
+      hotelNotificationService.sendBookingCreated({
+        bookingType: "CONFIRMED",
+        data: bookingData,
+       email: user.user_email
+      })
+     
+      // await bookingAgentService.hotelBookingConfirmationMail(updatedBooking, "confirmation_mail");
+    }
+
+    if (voucher_mail) {
+
+
+      hotelNotificationService.sendBookingCreated({
+        bookingType: "VOUCHER",
+        data: bookingData,
+        email: user.user_email,
+      })
+       
+      // await bookingAgentService.hotelBookingVoucherConfirmationMail(updatedBooking, "voucher_mail");
+
+    }
+
+    if (voucher_update_mail) {
+
+       hotelNotificationService.sendBookingCreated({
+        bookingType: "VOUCHER_UPDATE",
+        data: bookingData,
+        email: user.user_email,
+       })
+
+
+      // await bookingAgentService.hotelBookingVoucherConfirmationMail(
+      //   updatedBooking,
+      //   "voucher_update_mail"
+      // );
+
+    }
+
+    await t.commit();
+
+    return res.status(200).json({
+      status: true,
+      
+      message: "Hotel booking updated successfully",
+    });
+
+
+    
   } catch (error) {
-    console.error("Error in getHotelBookingDetails:", error);
+     await t.rollback();
     next(error);
   }
 }
 
 
+const cancelBooking = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      bookingId: Joi.number().required(),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+    if (error) {
+    
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: error.details.map((el) => el.message),
+      });
+    }
+
+    const booking = await Booking.findOne({
+      where: { bo_id: value.bookingId ,
+          bo_type:"hotel",
+          bo_status:{
+            [Op.ne]: 3, 
+          }
+
+      },
+      include: [
+        {
+          model: HotelBooking,
+          as: "hotelBooking",
+          where: { bo_id: value.bookingId },
+          required:true
+        },
+      ]
+    });
+
+
+    if (!booking) {
+      return res.status(404).json({
+        status: false,
+        message: "Booking not found",
+      });
+    }
+
+
+    await HotelBooking.update(
+      {
+        hb_status: "Cancelled",
+      },
+      {
+        where: { bo_id: value.bookingId },
+      
+      }
+    );
+
+     booking.bo_status = 3; // Cancelled
+    await booking.save();
+
+    const user = await User.findOne({
+        where: {
+          user_id: booking.bo_user_id,
+        },
+      });
+
+      if (!user || !user.user_email) {
+        console.error(
+          "Agent not found or missing email for booking:",
+          booking.bo_booking_id
+        );
+
+        return;
+       
+      }
+
+        await BookingRefund.create(
+      {
+        bo_id: booking.bo_id,
+        bo_booking_id: booking.bo_booking_id,
+        amount: booking.bo_fare,
+        currency: booking.bo_currency,
+        status: 0, // unpaid
+      },
+
+    
+    );
+
+      const bookingData = {
+      bo_booking_id: booking.bo_booking_id,
+      hb_hotel_voucher_number: booking.hotelBooking.hb_hotel_voucher_number,
+      guest_name: booking.hotelBooking.hb_guest_names[0].firstName + " " + booking.hotelBooking.hb_guest_names[0].lastName,
+      guest_count: booking.hotelBooking.hb_guest_names.length - 1,
+      bo_destination: booking.bo_destination,
+      address: booking.hotelBooking?.hb_hotel_details?.address ?? "N/A",
+      check_in_date: booking.hotelBooking?.hb_check_in_date,
+      check_in_time: booking.hotelBooking.hb_check_in_time,
+      check_out_date: booking.hotelBooking?.hb_check_out_date,
+      check_out_time: booking.hotelBooking.hb_check_out_time,
+      room_count: booking.hotelBooking.hb_room_count,
+      room_type: booking.hotelBooking.hb_room_details?.rooms?.[0]?.room_name ?? "N/A",
+      boardBasis: booking.hotelBooking.hb_room_details?.plan ?? "N/A",
+      agentRefId: booking.bo_partner_ref_id,
+      free_cancellation: booking.hotelBooking.hb_free_cancellation_available ?? false,
+      cancel_policy: booking.hotelBooking.hb_cancel_policy?.timeline ?? [],
+      policy: booking.hotelBooking.hb_policy ?? {},
+      termsAndConditions: termsAndConditions
+    };
+
+
+   
+  
+
+
+    // ✅ Call cancellation service
+    // const cancelled = await bookingAgentService.hotelCancelBooking(
+    //   value.bookingId
+    // );
+
+    // / ✅ Add refund entry
+  
+
+     hotelNotificationService.sendBookingCancelled(
+         bookingData,
+       agent.ag_email
+      )
+
+     
+
+    return res.status(200).json({
+      status: true,
+      message: "Booking cancelled and refund initiated",
+    });
+  } catch (error) {
+   
+    next(error);
+  }
+};
+
 module.exports = {
     getHotelBookingList,
     getHotelCityList,
     getHotelList,
-    getHotelBookingDetails
+    getHotelBookingDetails,
+    providerBookingConfirmation
 }

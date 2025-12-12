@@ -25,4 +25,5 @@ router.post("/get-featuredtrendingpopular",authMiddleware, hotelController.getFe
 router.post("/hotel-session-search",authMiddleware,hotelController.sessionHotelSearch);
 router.post("/find-session-hotel",authMiddleware,hotelController.getHotelFromSession);
 router.post("/search-session-hotel-price",authMiddleware,hotelController.getSessionHotelPricing);
+router.post("/rooms",authMiddleware,hotelController.rooms)
 module.exports = router;
