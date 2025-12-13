@@ -38,7 +38,7 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
 
-app.use(cors());
+
 
 // Set IPv4 preference globally
 dns.setDefaultResultOrder('ipv4first');
