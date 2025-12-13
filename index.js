@@ -27,18 +27,42 @@ client
  const dns = require("dns");
 
 
-const allowedOrigins = process.env.NODE_ENV === 'production'
-  ? ['https://www.operose.net.in']
-  : ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:3003'];
+const allowedOrigins =
+  process.env.NODE_ENV === "production"
+    ? [
+        "https://www.operose.net.in",
+        "https://operose.net.in",
+      ]
+    : [
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://localhost:3003",
+      ];
 
 app.use(cors({
-  origin: allowedOrigins,
+  origin: function (origin, callback) {
+    // allow mobile apps / postman / server-to-server
+    if (!origin) return callback(null, true);
+
+    if (allowedOrigins.includes(origin)) {
+      callback(null, true);
+    } else {
+      callback(new Error(`CORS blocked: ${origin}`));
+    }
+  },
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
+  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+    "x-api-key"
+  ],
+  exposedHeaders: ["Authorization"]
 }));
 
-app.use(cors());
+// 🔥 REQUIRED for Azure + Axios
+app.options("*", cors());
+
 
 // Set IPv4 preference globally
 dns.setDefaultResultOrder('ipv4first');
