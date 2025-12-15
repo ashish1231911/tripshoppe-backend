@@ -4,15 +4,15 @@ const Currency = require("../models/currency");
 
 
 
-
 const client =  redis.createClient({
     socket:{
+        tls : true,
+      rejectUnauthorized: false,
         host:process.env.REDIS_HOST,
         port:process.env.REDIS_PORT
     },
     password : process.env.REDIS_PASSWORD
 });
-
 
 client.on("error",(err) => {
      console.error("Redis client error:", err);
@@ -31,7 +31,7 @@ const initExchangeRates = async () => {
   });
 
   console.log("Exchange data:", exchangeRates);
-  // client.HSET("exchange_rates", exchangeRates);
+  client.HSET("exchange_rates", exchangeRates);
 };
 
 // Function to get exchange rate for a particular currency

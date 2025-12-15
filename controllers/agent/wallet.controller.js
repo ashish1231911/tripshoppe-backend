@@ -238,15 +238,15 @@ const getDashboardStats = async (req, res) =>{
         lastTransaction,
       };
 
-      var reward_points = await AgentRewardService.getBalance(req.user.id);
-        console.log("reward points", reward_points);
+      // var reward_points = await AgentRewardService.getBalance(req.user.id);
+      //   console.log("reward points", reward_points);
 
-      var reward_last_transaction = await AgentRewardService.getLastTransactionHistory(req.user.id);
+      // var reward_last_transaction = await AgentRewardService.getLastTransactionHistory(req.user.id);
       
-      var reward = {
-        balance: reward_points,
-        lastTransaction: reward_last_transaction,
-      };
+      // var reward = {
+      //   balance: reward_points,
+      //   lastTransaction: reward_last_transaction,
+      // };
 
        return res.status(200).json({
         status: true,
@@ -254,7 +254,7 @@ const getDashboardStats = async (req, res) =>{
         data: {
           wallet,
           currency,
-          reward,
+          
         },
       });
 
