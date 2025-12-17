@@ -204,106 +204,104 @@ const getCompanyDetails = async(req, res, next) => {
 
 const saveCompanyDetails = async (req, res, next) => {
   try {
-
+    /* ================= VALIDATION ================= */
     const schema = Joi.object({
       company_name: Joi.string().required(),
-      company_type: Joi.string().valid("partner firm", "proprietorship", "llc", "pvt ltd", "other").required(),
-      company_phone:Joi.string().optional().allow(null,""),
-      city_id:Joi.number().required(),
-      brand_name:Joi.string().optional().allow(null,""),
-      company_website: Joi.string().uri().optional().allow(null,""),
-      
-    })
-    
-const { error, value } = schema.validate(req.body, { abortEarly: false });
+      company_type: Joi.string()
+        .valid("partner firm", "proprietorship", "llc", "pvt ltd", "other")
+        .required(),
+      company_phone: Joi.string().optional().allow(null, ""),
+      city_id: Joi.required(), // accept number OR object
+      brand_name: Joi.string().optional().allow(null, ""),
+      company_website: Joi.string().uri().optional().allow(null, ""),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
     if (error) {
-      var errors = [];
-      errors = error.details.map((el) => el.message);
       return res.status(422).json({
         status: false,
         message: "validation error",
-        data: errors,
+        data: error.details.map((el) => el.message),
       });
     }
 
-    const file = req.file;
+    /* ================= NORMALIZE CITY ID ================= */
+    const cityId =
+      typeof value.city_id === "object"
+        ? value.city_id.id
+        : value.city_id;
 
-    if(file){
-      var uniqueFileName = generateFileName(file.originalname);
-      const fileType = file.mimetype;
-      var uploadFileResponse = await  uploadFile(
-        "agents/" + req.user.id + "/brand/" + uniqueFileName,
+    if (!cityId || isNaN(cityId)) {
+      return res.status(422).json({
+        status: false,
+        message: "Invalid city id",
+      });
+    }
+
+    /* ================= FILE UPLOAD ================= */
+    const file = req.file;
+    if (file) {
+      const uniqueFileName = generateFileName(file.originalname);
+
+      const uploadFileResponse = await uploadFile(
+        `agents/${req.user.id}/brand/${uniqueFileName}`,
         file.buffer,
-        fileType
+        file.mimetype
       );
 
-      if(uploadFileResponse.status == true){
+      if (uploadFileResponse?.status === true) {
         await User.update(
-          {
-
-            user_brand_logo: uploadFileResponse.url
-          },
-          {
-            where:{
-              user_id: req.user.id
-            }
-          }
-        )
+          { user_brand_logo: uploadFileResponse.url },
+          { where: { user_id: req.user.id } }
+        );
       }
-
     }
 
-    let city = await HotelCity.findOne({
-      where:{
-        id:value.id
-      }
-    })
-
-    console.log("city",city);
-
-    if(!city){
-      return res.status(200).json({
-        status:false,
-        message:"Invalid city id"
-      })
-    }
-
-    var user = await User.findOne({
-      where:{
-        user_id: req.user.id,
-      }
+    /* ================= CITY CHECK ================= */
+    const city = await HotelCity.findOne({
+      where: { id: cityId },
     });
 
-    if(!user){
+    if (!city) {
       return res.status(200).json({
-        status:true,
-        message:"Agent Not found!"
-      })
+        status: false,
+        message: "Invalid city id",
+      });
     }
 
+    /* ================= USER CHECK ================= */
+    const user = await User.findOne({
+      where: { user_id: req.user.id },
+    });
+
+    if (!user) {
+      return res.status(200).json({
+        status: false,
+        message: "Agent not found!",
+      });
+    }
+
+    /* ================= UPDATE USER ================= */
     user.user_company_name = value.company_name;
     user.user_company_type = value.company_type;
-    user.user_company_phone = value.company_phone;
-    user.user_city_id= city.id;
+    user.user_company_phone = value.company_phone || null;
+    user.user_city_id = city.id;
     user.user_city_name = city.name;
-    user.user_country_name = city.country_name,
-    user.user_brand_name = value.brand_name ||  null;
-    user.user_company_website = value.company_website ||  null;
+    user.user_country_name = city.country_name;
+    user.user_brand_name = value.brand_name || null;
+    user.user_company_website = value.company_website || null;
 
     await user.save();
 
-
     return res.status(200).json({
       status: true,
-      message:"company details saved!"
-    })
-
-
-
+      message: "Company details saved successfully!",
+    });
   } catch (error) {
-    next(error)
+    next(error);
   }
-}
+};
+
 
 
 const getCompanyLegalDetails = async (req, res, next) => {
