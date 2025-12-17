@@ -255,7 +255,7 @@ const { error, value } = schema.validate(req.body, { abortEarly: false });
 
     let city = await HotelCity.findOne({
       where:{
-        id:value.city_id
+        id:value.id
       }
     })
 
