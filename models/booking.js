@@ -113,7 +113,7 @@ const Booking = sequelize.define(
       allowNull: false,
       defaultValue: 0,
       comment:
-        "0 booked ,1 booking started, 2 driver reached, 4 guest pickup, 3 cancel, 5 completed, 6 dirver no show ,7 guest no show, 8 assigned to operator",
+        "0 booked ,1 booking started, 2 driver reached, 4 guest pickup, 3 cancel, 5 completed, 6 dirver no show ,7 guest no show, 8 assigned to operator, 9 soft assign, 10 booking approval pending",
     },
     bo_payment_status: {
       type: DataTypes.TINYINT,
@@ -123,7 +123,7 @@ const Booking = sequelize.define(
     },
     bo_type: {
       type: DataTypes.ENUM,
-      values: ["transfer", "rental", "experience","esim","hotel","ferry"],
+      values: ["transfer", "rental", ,"esim","hotel","ferry","flight","insurance"],
     },
     bo_journey_type: {
       type: DataTypes.ENUM,
