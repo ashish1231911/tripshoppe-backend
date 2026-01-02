@@ -7,6 +7,8 @@ const moment = require("moment");
 const { generateSessionKey, saveBookingSession } = require("../../../helpers/redis.helper");
 const User = require("../../../models/users");
 const commissionService = require("../../../services/agentCommission/commission.service");
+const { getCountryCode } = require("../../../helpers/country.helper");
+
 
 const getPopularDestinations = async (req, res, next) => {
   try {
@@ -160,6 +162,8 @@ const getPlansforCountry = async (req, res, next) => {
 
     const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/panel/esim/plans/${type}/${code}`;
 
+
+
     const config = {
       headers: {
         "x-api-key": process.env.LEAMIGO_API_KEY,
@@ -169,6 +173,8 @@ const getPlansforCountry = async (req, res, next) => {
 
     const response = await axios.get(LEAMIGO_ENDPOINT, config);
     const data = response.data.data;
+
+
 
     // Fetch agent details
     const agent = await User.findOne({
@@ -442,18 +448,21 @@ const createBooking = async (req, res,next) => {
 
         console.log("data",data)
 
-        const code = data.flag_region || data.location_name?.slice(0, 3).toUpperCase() || '';
+      const code = getCountryCode(data.flag_region || data.location_name) || '';
         console.log("code", code)
         const type =data.type
         
 
 
-  const LEAMIGO_ENDPOINT2 = `https://api.leamigo.com/agent/panel/esim/plans/${type}/${code}`;     
+       const LEAMIGO_ENDPOINT2 = `https://api.leamigo.com/agent/panel/esim/plans/${type}/${code}`;     
   // const LEAMIGO_ENDPOINT2 = `https://staging.leamigo.com/agent/panel/esim/plans/${type}/${code}`;     
    
-  const response2 = await axios.get(LEAMIGO_ENDPOINT2, config);
+      const response2 = await axios.get(LEAMIGO_ENDPOINT2, config);
 
-  const conData = response2.data.data;
+       const conData = response2.data.data; 
+
+
+  
 
 
   console.log(conData)
