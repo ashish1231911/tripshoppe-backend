@@ -457,6 +457,8 @@ const createBooking = async (req, res,next) => {
        const LEAMIGO_ENDPOINT2 = `https://api.leamigo.com/agent/panel/esim/plans/${type}/${code}`;     
   // const LEAMIGO_ENDPOINT2 = `https://staging.leamigo.com/agent/panel/esim/plans/${type}/${code}`;     
    
+
+  console.log("URL CALLING",LEAMIGO_ENDPOINT2)
       const response2 = await axios.get(LEAMIGO_ENDPOINT2, config);
 
        const conData = response2.data.data; 
@@ -465,12 +467,15 @@ const createBooking = async (req, res,next) => {
   
 
 
-  console.log(conData)
+  console.log(conData, "condata")
 
 
 
 
   const matchingPlan = conData.plans.find(plan => plan.plan_product_id === plan_id)
+
+
+  console.log("matching plan", matchingPlan)
 
     if (!matchingPlan) {
             return res.status(400).json({

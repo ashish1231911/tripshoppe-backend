@@ -1,6 +1,7 @@
 const { DataTypes } = require("sequelize");
 const { sequelize } = require("./index");
 const AdminRole = require("./admin_roles");
+const Group = require("./groups");
 
 const User = sequelize.define(
   "User",
@@ -53,6 +54,66 @@ const User = sequelize.define(
       allowNull: false,
       defaultValue: "INR",
     },
+
+
+    user_image:{
+     type:DataTypes.STRING,
+      allowNull: true,
+      defaultValue: "",
+    },
+
+     user_gender: {
+      type: DataTypes.STRING,
+      allowNull: true,
+      defaultValue: "",
+    },
+
+     user_designation: {
+      type: DataTypes.STRING,
+      allowNull: true,
+      defaultValue: "",
+    },
+
+      user_personal_email: {
+      type: DataTypes.STRING,
+      allowNull: true,
+      validate: {
+        isEmail: true,
+      },
+    },
+
+      user_personal_number: {
+      type: DataTypes.STRING,
+      allowNull: true,
+    },
+
+    user_can_add_employee: {
+      type: DataTypes.BOOLEAN,
+      allowNull: true,
+      defaultValue: false,
+    },
+
+
+    //Group Association
+    user_group_id:{
+      type:DataTypes.INTEGER,
+      allowNull:true,
+      references:{
+        model:'groups',
+        key:'group_id'
+      },
+      onUpdate:'CASCADE',
+      onDelete:'SET NULL'    
+    },
+
+
+    // ✅ User specific policy override
+user_policy: {
+  type: DataTypes.JSON,
+  allowNull: true,
+  comment: 'User specific policy override'
+},
+
     // Company Information
     user_company_name: {
       type: DataTypes.STRING(255),
@@ -226,5 +287,13 @@ User.belongsTo(AdminRole, {
   targetKey: "name",
   as: "role"
 });
+
+User.belongsTo(Group,{
+  foreignKey: "user_group_id",
+  targetKey: "group_id",
+  as: "group"
+})
+
+
 
 module.exports = User;

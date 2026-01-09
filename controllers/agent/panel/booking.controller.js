@@ -18,6 +18,7 @@ const Wallet = require("../../../models/wallet");
 const User = require("../../../models/users");
 const { generateSessionKey, saveBookingSession, getBookingSession, deleteBookingSession } = require("../../../helpers/redis.helper");
 const commissionService = require("../../../services/agentCommission/commission.service");
+const Group = require("../../../models/groups");
 
 
 const fetchPopularAirports = async (req, res, next) => {
@@ -196,7 +197,7 @@ const createBooking = async (req, res, next) => {
         let fAddons = fetchAddon.data.data || [];
         let totalAddonAmount = 0;
 
-        // Validate and calculate addon amounts
+        // Validate and calculate addon amounts with precision
         if (addons && addons.length > 0) {
             for (const addonId of addons) {
                 const foundAddon = fAddons.find(addon => addon.id === addonId);
@@ -209,6 +210,9 @@ const createBooking = async (req, res, next) => {
                 totalAddonAmount += parseFloat(foundAddon.amount);
             }
         }
+        
+        // Round total addon amount to 2 decimal places
+        totalAddonAmount = parseFloat(totalAddonAmount.toFixed(2));
 
         const quoteData = quote.data.data;
         console.log("quoteData", quoteData.routeDetails);
@@ -228,94 +232,196 @@ const createBooking = async (req, res, next) => {
         let date = moment.utc(quoteData.routeDetails.pickup_date).format("YYYY-MM-DD");
         let time = moment.utc(quoteData.routeDetails.pickup_date).format("HH:mm:ss");
 
-       let fare = quoteData.quote.fare;
+         let fare = quoteData.quote.fare;
 
-       var agent_data = await User.findOne({
-        where:{
-          user_id:userId
-        }
-       })
-
-
-       if(!agent_data) {
-       return res.status(200).json({
-            status: false,
-            message: "Unable to fetch route",
-          });
-    }
-
-
-     let response_data = await commissionService.calculateCommission(agent_data.user_id, "transfer",fare)
-
-       
-       let finalFare  = response_data.finalAmount
-
-
-
-
-        // ✅ Prepare booking data for Redis session
-        const bookingSessionData = {
-            bo_user_id: userId,
-            bo_booking_id: baseBookingId,
-            bo_quotation_id: quotation_id,
-            bo_child_id: quotation_child_id,
-            bo_vehicle_id: quoteData.quote.vehicle?.ve_id,
-            bo_type: isRental ? "rental" : "transfer",
-            bo_journey_type: isReturnJourney ? "return" : "oneway",
-            bo_city: quoteData.routeDetails.city_id,
-            bo_duration: quoteData.routeDetails.duration,
-            bo_location_type: quoteData.routeDetails.location_type,
-            cancellation_policy_id: quoteData.cancellation_policy_id ?? 0,
-            bo_currency: quoteData.currency,
-            bo_passenger_count: total_passenger,
-            bo_booking_date: date,
-            bo_booking_time: time,
-            bo_from: quoteData.routeDetails.from,
-            bo_destination: isRental ? quoteData.routeDetails.pickup : quoteData.routeDetails.to,
-            bo_fare: finalFare,
-            bo_coupon_code: coupon,
-         
-            bo_guest_name: guest_details.first_name + " " + guest_details.last_name,
-            bo_guest_email: guest_details.email,
-            bo_guest_phone: guest_details.phone,
-            bo_luggage: luggage,
-            bo_extra_info: {
-                flight_number: flight_number,
-                pickup_point: isRental ? quoteData.routeDetails.pickup : quoteData.routeDetails.to,
-                city: quoteData.routeDetails.from,
-                vehicle_name: quoteData.quote.vehicle?.ve_class,
-                max_passenger: quoteData.quote.vehicle?.ve_max_capacity,
-                max_luggage: quoteData.quote.vehicle?.ve_luggage_capacity,
-                addons: addons || [],
-                addon_total_amount: totalAddonAmount,
-                vehicleData: quoteData.quote.vehicle,
-                duration: quoteData.routeDetails.duration
-            },
-            bo_comment: comments,
-            bo_partner_ref_id: partner_ref_id,
-            session_created_at: new Date().toISOString()
-        };
-
-        // ✅ Generate session key
-        const sessionKey = generateSessionKey(userId);
-
-        // ✅ Store in Redis with 1 hour expiry
-        await saveBookingSession(sessionKey, bookingSessionData, 3600);
-
-        console.log(`✅ Booking session saved to Redis: ${sessionKey}`);
-
-        // ✅ Encrypt session key for frontend
-        const encodedURL = encryptString(sessionKey);
-
-        return res.status(201).json({
-            status: true,
-            message: "Booking session created. Proceed to payment.",
-            data: {
-                booking_id: baseBookingId,
-                encodedURL: encodedURL,
-                session_expires_in: 3600 // seconds
+        var agent_data = await User.findOne({
+            where: {
+                user_id: userId
             }
         });
+
+        if (!agent_data) {
+            return res.status(200).json({
+                status: false,
+                message: "Unable to fetch route",
+            });
+        }
+
+        // Determine booking type for commission calculation
+        const bookingType = isRental ? "rental" : "transfer";
+
+        let response_data = await commissionService.calculateCommission(agent_data.user_id, bookingType, fare);
+
+        // Ensure final fare has proper precision
+         let finalFare  = response_data.finalAmount
+
+        const policies = agent_data.user_policy || {};
+
+        console.log("Booking Type:", bookingType);
+        console.log("Available Policies:", Object.keys(policies));
+
+        let shouldApplyPriceLimit = false;
+        let priceLimit = null;
+
+        // Check if the booking type exists in policies
+        if (policies[bookingType]) {
+            const { is_allowed, price_limit } = policies[bookingType];
+
+            console.log(`Found matching policy for ${bookingType}:`, { is_allowed, price_limit });
+
+            // Only apply restrictions if service is allowed and has a price limit
+            if (is_allowed && price_limit) {
+                shouldApplyPriceLimit = true;
+                priceLimit = price_limit;
+
+                console.log(`✅ Price limit of ${priceLimit} will be applied for ${bookingType} booking`);
+            } else {
+                console.log(`⚠️ No policy found for booking type "${bookingType}". Proceeding with normal booking without price limit.`);
+            }
+        }
+
+        console.log("price-limit", priceLimit);
+
+        if (!shouldApplyPriceLimit || finalFare <= priceLimit) {
+            // ✅ Prepare booking data for Redis session
+            const bookingSessionData = {
+                bo_user_id: userId,
+                bo_booking_id: baseBookingId,
+                bo_quotation_id: quotation_id,
+                bo_child_id: quotation_child_id,
+                bo_vehicle_id: quoteData.quote.vehicle?.ve_id,
+                bo_type: isRental ? "rental" : "transfer",
+                bo_journey_type: isReturnJourney ? "return" : "oneway",
+                bo_city: quoteData.routeDetails.city_id,
+                bo_duration: quoteData.routeDetails.duration,
+                bo_location_type: quoteData.routeDetails.location_type,
+                cancellation_policy_id: quoteData.cancellation_policy_id ?? 0,
+                bo_currency: quoteData.currency,
+                bo_passenger_count: total_passenger,
+                bo_booking_date: date,
+                bo_booking_time: time,
+                bo_from: quoteData.routeDetails.from,
+                bo_destination: isRental ? quoteData.routeDetails.pickup : quoteData.routeDetails.to,
+                bo_fare: finalFare,
+                bo_coupon_code: coupon,
+                bo_guest_name: guest_details.first_name + " " + guest_details.last_name,
+                bo_guest_email: guest_details.email,
+                bo_guest_phone: guest_details.phone,
+                bo_luggage: luggage,
+                bo_extra_info: {
+                    flight_number: flight_number,
+                    pickup_point: isRental ? quoteData.routeDetails.pickup : quoteData.routeDetails.to,
+                    city: quoteData.routeDetails.from,
+                    vehicle_name: quoteData.quote.vehicle?.ve_class,
+                    max_passenger: quoteData.quote.vehicle?.ve_max_capacity,
+                    max_luggage: quoteData.quote.vehicle?.ve_luggage_capacity,
+                    addons: addons || [],
+                    addon_total_amount: totalAddonAmount,
+                    vehicleData: quoteData.quote.vehicle,
+                    duration: quoteData.routeDetails.duration
+                },
+                bo_comment: comments,
+                bo_partner_ref_id: partner_ref_id,
+                session_created_at: new Date().toISOString()
+            };
+
+            // ✅ Generate session key
+            const sessionKey = generateSessionKey(userId);
+
+            // ✅ Store in Redis with 1 hour expiry
+            await saveBookingSession(sessionKey, bookingSessionData, 3600);
+
+            console.log(`✅ Booking session saved to Redis: ${sessionKey}`);
+
+            // ✅ Encrypt session key for frontend
+            const encodedURL = encryptString(sessionKey);
+
+            return res.status(201).json({
+                status: true,
+                message: "Pre Booking created. Proceed to payment.",
+                data: {
+                    booking_id: baseBookingId,
+                    encodedURL: encodedURL,
+                    session_expires_in: 3600 // seconds
+                }
+            });
+        }
+
+        if (finalFare > priceLimit) {
+            // Booking goes to pending status (bo_status == 10) and requires approval
+            const pendingBookingData = {
+                bo_user_id: userId,
+                bo_booking_id: baseBookingId,
+                bo_quotation_id: quotation_id,
+                bo_child_id: quotation_child_id,
+                bo_vehicle_id: quoteData.quote.vehicle?.ve_id,
+                bo_type: isRental ? "rental" : "transfer",
+                bo_journey_type: isReturnJourney ? "return" : "oneway",
+                bo_city: quoteData.routeDetails.city_id,
+                bo_duration: quoteData.routeDetails.duration,
+                bo_location_type: quoteData.routeDetails.location_type,
+                cancellation_policy_id: quoteData.cancellation_policy_id ?? 0,
+                bo_currency: quoteData.currency,
+                bo_passenger_count: total_passenger,
+                bo_booking_date: date,
+                bo_booking_time: time,
+                bo_from: quoteData.routeDetails.from,
+                bo_destination: isRental ? quoteData.routeDetails.pickup : quoteData.routeDetails.to,
+                bo_fare: finalFare,
+                bo_coupon_code: coupon || null,
+                bo_guest_name: guest_details.first_name + " " + guest_details.last_name,
+                bo_guest_email: guest_details.email,
+                bo_guest_phone: guest_details.phone,
+                bo_luggage: luggage,
+                bo_status: 10, // Booking approval pending
+                bo_payment_status: 0, // Payment pending
+                bo_booked_by: 'agent',
+                bo_extra_info: {
+                    flight_number: flight_number,
+                    pickup_point: isRental ? quoteData.routeDetails.pickup : quoteData.routeDetails.to,
+                    city: quoteData.routeDetails.from,
+                    vehicle_name: quoteData.quote.vehicle?.ve_class,
+                    max_passenger: quoteData.quote.vehicle?.ve_max_capacity,
+                    max_luggage: quoteData.quote.vehicle?.ve_luggage_capacity,
+                    addons: addons || [],
+                    addon_total_amount: totalAddonAmount,
+                    vehicleData: quoteData.quote.vehicle,
+                    duration: quoteData.routeDetails.duration,
+                    price_limit_exceeded: true,
+                    price_limit: priceLimit,
+                    requested_fare: finalFare,
+                    approval_required_reason: `Fare ${finalFare} ${quoteData.currency} exceeds price limit ${priceLimit} ${quoteData.currency}`
+                },
+                bo_comment: comments || null,
+                bo_partner_ref_id: partner_ref_id || null
+            };
+
+            // Create pending booking record in database
+            const pendingBooking = await Booking.create(pendingBookingData);
+
+            console.log(`⚠️ Booking ${baseBookingId} created with pending approval status (fare: ${finalFare} exceeds limit: ${priceLimit})`);
+
+            // Optional: Notify parent agent about pending approval
+            // TODO: Add notification logic here to alert the parent agent
+            // Example: await notifyParentAgent(agent_data.user_parent_agent_id, pendingBooking);
+
+            return res.status(200).json({
+                status: true,
+                message: `Booking requires approval. The fare (${finalFare} ${quoteData.currency}) exceeds your price limit (${priceLimit} ${quoteData.currency}). Your booking has been submitted for approval.`,
+                data: {
+                    booking_id: baseBookingId,
+                    bo_id: pendingBooking.bo_id,
+                    bo_status: 10,
+                    fare: finalFare,
+                    price_limit: priceLimit,
+                    currency: quoteData.currency,
+                    awaiting_approval: true,
+                    booking_date: date,
+                    booking_time: time,
+                    guest_name: guest_details.first_name + " " + guest_details.last_name
+                }
+            });
+        }
 
     } catch (error) {
         console.error(
@@ -328,7 +434,7 @@ const createBooking = async (req, res, next) => {
             error: error.response?.data || error.message,
         });
     }
-}
+};
 
 
 
@@ -599,6 +705,29 @@ const updateBookingPayment = async (req, res, next) => {
 
         console.log("✔ FINAL FARE (after addons & discounts):", bookingData.bo_fare);
 
+
+         const paymentDetails =
+  paymentMethod === "wallet"
+    ? {
+        gateway: "wallet",
+        wallet_transaction_id: paymentResponse.payment_id,
+        amount_paid: bookingData.bo_fare,
+        currency: req.user.currency,
+        payment_date: new Date().toISOString()
+      }
+    : {
+        gateway: "razorpay",
+        order_id: razorpay_order_id,
+        payment_id:  razorpay_payment_id,
+         signature:   razorpay_signature,
+        amount_paid: bookingData.bo_fare,
+        currency:req.user.currency,
+       payment_date: new Date().toISOString()
+      };
+
+
+
+
         const booking = await Booking.create({
             ...bookingData,
             bo_payment_status: 1, // Mark as paid
@@ -606,7 +735,8 @@ const updateBookingPayment = async (req, res, next) => {
             bo_payment_type: paymentMethod === "wallet" ? "wallet" : "online",
             bo_payment_gateway: paymentMethod === "wallet" ? "wallet" : "razorpay",
             bo_payment_id: razorpay_payment_id || paymentResponse.payment_id || null,
-            bo_razorpay_order_id: razorpay_order_id || null
+            bo_razorpay_order_id: razorpay_order_id || null,
+             bo_payment_details: paymentDetails 
         });
 
         await booking.save();

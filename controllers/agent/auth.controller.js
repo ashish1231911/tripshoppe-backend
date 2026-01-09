@@ -72,6 +72,14 @@ const login = async (req, res) => {
       await AuthService.forgotPasswordSendOTP(value.email);
     }
 
+
+    await Wallet.create({
+         wa_user_id:user.user_id,
+          wa_wt_id: 1,
+          wa_status: 0,
+    })
+
+
     
     const payload = {
       id: user.user_id,
@@ -143,6 +151,23 @@ const register = async (req, res) => {
             });
         }
 
+
+        const ADMIN_WHITELIST= ['sandeep@operose.net.in'];
+        
+
+        // Check if trying to register as admin
+        if(value.role === 'admin'){
+          if(!ADMIN_WHITELIST.includes(value.email)){
+             return res.status(403).json({
+                    status: false,
+                    message: "You are not authorized to register as admin",
+                    errorCode: "ADMIN_REGISTRATION_FORBIDDEN"
+                });
+          }
+        }
+
+     
+
         // Check if user already exists
         const existingUser = await User.findOne({
             where: { user_email: value.email }
@@ -182,6 +207,8 @@ const register = async (req, res) => {
             user_password: hashedPassword,
             user_role: value.role,
             user_email_verified: 0, // Explicitly set as unverified
+            user_parent_agent_id:77,
+            user_designation:"",
             created_at: new Date(),
             updated_at: new Date()
         });
@@ -414,17 +441,6 @@ const verifyOTP = async (req, res) => {
       value.email,
       value.otp
     );
-
-
-    await Wallet.create({
-         wa_user_id:user.user_id,
-          wa_wt_id: 1,
-          wa_status: 0,
-    })
-
-
-
-
 
 
 

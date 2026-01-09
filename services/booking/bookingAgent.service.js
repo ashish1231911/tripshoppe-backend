@@ -683,7 +683,15 @@ class BookingAgentService extends BookingService {
         wat_type: "debit",
         wat_ref_id: bookingData.bo_booking_id,
         wat_currency: currency,
-        wat_narration: `BOOKING_CREATED_${bookingData.bo_booking_id}`,
+        wat_narration: `BOOKING_CREATED_${bookingData.bo_booking_id}  `,
+         wat_additional_data: {
+         booking_type: bookingData.bo_type,
+         booking_id: bookingData.bo_booking_id,
+        user_id: bookingData.bo_user_id,
+        created_at: new Date(),
+        description: "Booking created debit transaction"
+  }
+
       });
 
       console.log("Wallet payment processed successfully");

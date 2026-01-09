@@ -9,7 +9,7 @@ require("dotenv").config({ path: "./.env" });
 
 const { sequelize } = require("./models/index");
 const agentRouter  = require("./routes/agent/index");
-const adminRouter  = require("./routes/admin/index")
+const adminRouter  = require("./routes/admin/index");
 const {client,initExchangeRates} = require("./helpers/redis.helper")
 
 const app = express();
@@ -63,6 +63,7 @@ app.get("/", (req, res) => {
 
 app.use("/agent",agentRouter );
 app.use("/admin", adminRouter);
+
 
 // Catch 404 and forward to error handler
 app.use((req, res, next) => {

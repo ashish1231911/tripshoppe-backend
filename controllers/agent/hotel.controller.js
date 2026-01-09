@@ -2332,6 +2332,12 @@ const makePayment = async (req, res, next) => {
           wat_ref_id: "", // Will be updated with booking ID later
           wat_currency: req.user.currency,
           wat_narration: `Hotel Booking created`,
+          wat_additional_data:{
+            booking_type:'hotel',
+            description: "Booking created debit transaction",
+            created_at: new Date(),
+            user_id:req.user.id
+          } 
         },
         { transaction: t }
       );
@@ -2607,6 +2613,7 @@ const makePayment = async (req, res, next) => {
       // Store payment details
         const paymentInfo = value.payment_method === "wallet" ? {
         gateway: "wallet",
+        wallet_transaction_id:walletTransaction.id,
         amount_paid: totalCost,
         currency: req.user.currency,
         payment_date: new Date().toISOString()
