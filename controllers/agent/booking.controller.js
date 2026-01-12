@@ -11,6 +11,7 @@ const Booking = require("../../models/booking");
 const bookingAgentService = require("../../services/booking/bookingAgent.service");
 const commissionService = require("../../services/agentCommission/commission.service");
 const User = require("../../models/users");
+const { convertCurrency, getCurrencySymbol } = require("../../helpers/currency.helper");
 
 
 
@@ -152,41 +153,24 @@ const getQuotes = async (req, res, next) => {
     );
 
 
-    
-
-
-   
-
     const data = response.data.data
+  //  if(data.quotes.length> 0 && data.quotes[0].currency !== req.user.currency){
+  //   // convert all quotes to user currency
+  //   for(let i=0; i< data.quotes.length; i++){
+  //     let orignalFare = data.quotes[i].fare;
+  //     let convertedFare= await convertCurrency(
+  //       data.quotes[i].currency,
+  //       req.user.currency,
+  //       orignalFare
+  //     );
 
+  //     data.quotes[i].fare = convertedFare;
+  //     data.quotes[i].currency = req.user.currency;
+  //     data.quotes[i].currency_symbol = getCurrencySymbol(req.user.currency);
+  //   }
+  //  }
    
 
-
-   
-   
-
-    // await Quote.create({
-    //   qu_quotation_id: data.quotation_id,
-    //   qu_user_id: req.user.id,
-    //   qu_request_body: {
-    //         ...req.body,
-    //         location_type:
-    //           origin.type == "airport"
-    //             ? "airport"
-    //             : destination?.type == "airport"
-    //               ? "airport"
-    //               : "location",
-    //         // city_id: city_id,
-    //         // duration: time,
-    //         // distance: distance,
-    //         pickup_date: pickupDate,
-    //         return_date: returnDate ? returnDate : null,
-    //       },
-    //       qu_booking_type: "transfer",
-    //       qu_journey_type: journey_type,
-    //       qu_quote_data: [],
-    //       qu_status: "0",
-    // })
 
     return res.status(200).json({
       status: true,
@@ -213,7 +197,7 @@ const getQuote = async (req, res, next) => {
     console.log(`Fetching quote: ${quote_id}, child: ${child_id}`);
     
     const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/booking/get-quote/${quote_id}/${child_id}`;
-    // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/get-quote/${quote_id}/${child_id}`;
+     // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/get-quote/${quote_id}/${child_id}`;
     console.log("Endpoint:", LEAMIGO_ENDPOINT);
     console.log("API Key:", process.env.LEAMIGO_API_KEY ? "Present" : "Missing");
     
@@ -231,36 +215,45 @@ const getQuote = async (req, res, next) => {
     console.log("Response status:", response.status);
     console.log("Response data:", JSON.stringify(response.data, null, 2));
     
-    const data =  response.data.data
-
-    let fare = data.quote.fare;
-
-     var agent_data = await User.findOne({
-      where:{
-        user_id:req.user.id
+    const data = response.data.data;
+    
+    // Get agent data once
+    const agent_data = await User.findOne({
+      where: {
+        user_id: req.user.id
       }
-     })
+    });
+    
+    if (!agent_data) {
+      return res.status(200).json({
+        status: false,
+        message: "Unable to fetch route",
+      });
+    }
+    
+    // Check if data.quote is an array or single object
+    const quotes = Array.isArray(data.quote) ? data.quote : [data.quote];
+    
+    // Apply commission to all quotes
+    for (let i = 0; i < quotes.length; i++) {
+      const fare = quotes[i].fare;
+      const response_data = await commissionService.calculateCommission(
+        agent_data.user_id, 
+        "transfer", 
+        fare
+      );
+      
+      quotes[i].fare = response_data.finalAmount;
+      quotes[i].commissions = response_data.breakdown;
+      quotes[i].total_commissions = response_data.totalCommission;
+      quotes[i].fare_without_commission = response_data.baseAmount;
+    }
+    
+    // Assign back to data (restore original structure)
+    data.quote = Array.isArray(data.quote) ? quotes : quotes[0];
 
-     if(!agent_data){
-       return res.status(200).json({
-            status: false,
-            message: "Unable to fetch route",
-          });
-     }
-
-     let response_data = await commissionService.calculateCommission(agent_data.user_id, "transfer",fare);
-
-     let finalFare= response_data.finalAmount
-
-     data.quote.fare= finalFare;
-     data.quote.commissions = response_data.breakdown;
-     data.quote.total_commissions = response_data.totalCommission;
-     data.quote.fare_without_commission= response_data.baseAmount
 
     
-     
-    
-
     
     return res.status(200).json({
       status: true,
@@ -288,11 +281,10 @@ const getQuote = async (req, res, next) => {
 }
 
 
-
 const getQuotesById = async (req, res, next) => {
   try {
     const { quote_id } = req.params;
-
+    
     // Validate quote_id
     const schema = Joi.object({
       quotation_id: Joi.string().required(),
@@ -305,69 +297,67 @@ const getQuotesById = async (req, res, next) => {
         data: error.details.map((el) => el.message),
       });
     }
-
-    // Call Leamigo API (POST with body, not GET with param)
+    
+    // Call Leamigo API
     const LEAMIGO_ENDPOINT = `https://api.leamigo.com/agent/booking/get-quotes/${quote_id}`;
-    // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/get-quotes/${quote_id}`;
+     // const LEAMIGO_ENDPOINT = `https://staging.leamigo.com/agent/booking/get-quotes/${quote_id}`;
     const response = await axios.get(
       LEAMIGO_ENDPOINT,
       {
         headers: {
           "x-api-key": process.env.LEAMIGO_API_KEY,
-           "Content-Type": "application/json"
+          "Content-Type": "application/json"
         },
       }
     );
-
+    
     if (!response.data || response.data.status === false) {
       return res.status(200).json({
         status: false,
         message: response.data?.message || "Unable to fetch route",
       });
     }
-
-
-    const data = response.data.data
-
-
-
-
-    console.log("data", data)
-
-    console.log("fare", data.quotes[0].fare);
-
-   let fare =data.quotes[0].fare
-    var agent_data=  await User.findOne({
-      where:{
+    
+    const data = response.data.data;
+    console.log("data", data);
+    
+    // Get agent data once
+    const agent_data = await User.findOne({
+      where: {
         user_id: req.user.id
       }
     });
-
-    if(!agent_data) {
-       return res.status(200).json({
-            status: false,
-            message: "Unable to fetch route",
-          });
-    }
-
-
-
-    let response_data = await commissionService.calculateCommission(agent_data.user_id, "transfer",fare)
-
-    let finalFare  = response_data.finalAmount
     
-
-    data.quotes[0].fare = finalFare;
-
-     data.quotes[0].commissions = response_data.breakdown;
-      data.quotes[0].total_commissions = response_data.totalCommission;
-       data.quotes[0].fare_without_commission = response_data.baseAmount
-
+    if (!agent_data) {
+      return res.status(200).json({
+        status: false,
+        message: "Unable to fetch route",
+      });
+    }
+    
+    // Apply commission to all quotes
+    for (let i = 0; i < data.quotes.length; i++) {
+      const fare = data.quotes[i].fare;
+    
+      
+      const response_data = await commissionService.calculateCommission(
+        agent_data.user_id, 
+        "transfer", 
+        fare
+      );
+      
+      data.quotes[i].fare = response_data.finalAmount;
+      data.quotes[i].commissions = response_data.breakdown;
+      data.quotes[i].total_commissions = response_data.totalCommission;
+      data.quotes[i].fare_without_commission = response_data.baseAmount;
+    }
+    
     return res.status(200).json({
       status: true,
       message: "Quote fetched successfully",
       data: data,
     });
+    
   } catch (error) {
     console.error(
       "Error fetching quote from Leamigo:",
