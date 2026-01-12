@@ -12,94 +12,208 @@ const hotelNotificationService = require("../../services/hotel/hotel.notificatio
 const User = require("../../models/users");
 const hotelService = require("../../services/hotel/hotel.service");
 const { termsAndConditions } = require("../../config/hotel.config");
+const Locality = require("../../models/locality");
 
 
 const getHotelBookingList = async (req, res, next) => {
     try {
         const schema = Joi.object({
-            page:Joi.number().required(),
+            page: Joi.number().required(),
             limit: Joi.number().required(),
             search: Joi.string().allow("", null),
         })
-
-         const { error, value } = schema.validate(req.body, { abortEarly: false });
-
-    if (error) {
-      return res.status(422).json({
-        status: false,
-        message: "Validation error",
-        data: error.details.map((el) => el.message),
-      });
-    }
-
-      const offset = value.limit * (value.page - 1);
-
-      const whereClause = {
-        bo_type: "hotel"
-      }
-
-
-      if(value.search) {
-          whereClause[Op.or] = [{ bo_id: { [Op.like]: `%${value.search}%` } }];
-      }
-
-      const bookings =  await Booking.findAll({
-        where: whereClause,
-        include:[
-            {
-                model:HotelBooking,
-                as:"hotelBooking",
-                where: value.search ? {
-                    hb_hotel_name: { [Op.like]: `%${value.search}%` },
+        
+        const { error, value } = schema.validate(req.body, { abortEarly: false });
+        
+        if (error) {
+            return res.status(422).json({
+                status: false,
+                message: "Validation error",
+                data: error.details.map((el) => el.message),
+            });
+        }
+        
+        const offset = value.limit * (value.page - 1);
+        
+        const whereClause = {
+            bo_type: "hotel"
+        }
+        
+        if (value.search) {
+            whereClause[Op.or] = [{ bo_id: { [Op.like]: `%${value.search}%` } }];
+        }
+        
+        const bookings = await Booking.findAll({
+            where: whereClause,
+            include: [
+                {
+                    model: HotelBooking,
+                    as: "hotelBooking",
+                    where: value.search ? {
+                        hb_hotel_name: { [Op.like]: `%${value.search}%` },
+                    } : undefined,
+                    required: true
+                },
+                {
+                    model: User,
+                    as: "users",
+                    attributes: [
+                        "user_id",
+                        "user_fname",
+                        "user_lname",
+                        "user_email",
+                        "user_company_name",
+                        "user_role" // Added user_role to attributes
+                    ],
+                    where: {
+                        user_role: "employee" // Filter for employees only
+                    },
+                    required: true // Only return bookings with employee users
                 }
-                : undefined,
-                required: true
+            ],
+            limit: value.limit,
+            offset,
+            order: [["createdAt", "DESC"]],
+        })
+        
+        const total_count = await Booking.count({
+            where: whereClause,
+            include: [
+                {
+                    model: HotelBooking,
+                    as: "hotelBooking",
+                    where: value.search ? {
+                        hb_hotel_name: { [Op.like]: `%${value.search}%` },
+                    } : undefined,
+                    required: true
+                },
+                {
+                    model: User,
+                    as: "users",
+                    attributes: [], // Empty array for count
+                    where: {
+                        user_role: "employee" // Same filter for accurate count
+                    },
+                    required: true
+                }
+            ],
+            distinct: true // Important for accurate count with includes
+        });
+        
+        return res.status(200).json({
+            status: true,
+            message: "Hotel bookings fetched successfully",
+            data: {
+                list: bookings,
+                total_count,
             },
-            {
-                model:User,
-                as: "users",
-                attributes: [
-            "user_id",
-            "user_fname",
-            "user_lname",
-            "user_email",
-            "user_company_name",
-          ],
-            }
-        ],
-         limit: value.limit,
-      offset,
-      order: [["createdAt", "DESC"]],
-      })
-
-
-      const total_count = await Booking.count({
-        where: whereClause,
-        include: [
-            {
-                model:HotelBooking,
-                as:"hotelBooking",
-                where: value.search ? {
-                     hb_hotel_name: { [Op.like]: `%${value.search}%` }, 
-                }
-                : undefined,
-                required: true
-            }
-        ]
-      });
-
-      return res.status(200).json({
-        status: true,
-      message: "Hotel bookings fetched successfully",
-      data: {
-        list: bookings,
-        total_count,
-      },
-      })
+        })
         
     } catch (error) {
         console.error("Error in getHotelBookingList:", error);
-    next(error);
+        next(error);
+    }
+}
+
+
+
+const getHotelBookingListForAdmin = async (req, res, next) => {
+    try {
+        const schema = Joi.object({
+            page: Joi.number().required(),
+            limit: Joi.number().required(),
+            search: Joi.string().allow("", null),
+        })
+        
+        const { error, value } = schema.validate(req.body, { abortEarly: false });
+        
+        if (error) {
+            return res.status(422).json({
+                status: false,
+                message: "Validation error",
+                data: error.details.map((el) => el.message),
+            });
+        }
+        
+        const offset = value.limit * (value.page - 1);
+        
+        const whereClause = {
+            bo_type: "hotel"
+        }
+        
+        if (value.search) {
+            whereClause[Op.or] = [{ bo_id: { [Op.like]: `%${value.search}%` } }];
+        }
+        
+        const bookings = await Booking.findAll({
+            where: whereClause,
+            include: [
+                {
+                    model: HotelBooking,
+                    as: "hotelBooking",
+                    where: value.search ? {
+                        hb_hotel_name: { [Op.like]: `%${value.search}%` },
+                    } : undefined,
+                    required: true
+                },
+                {
+                    model: User,
+                    as: "users",
+                    attributes: [
+                        "user_id",
+                        "user_fname",
+                        "user_lname",
+                        "user_email",
+                        "user_company_name",
+                        "user_role"
+                    ],
+                    where: {
+                        user_role: "admin" // Filter for admins only
+                    },
+                    required: true // Only return bookings with admin users
+                }
+            ],
+            limit: value.limit,
+            offset,
+            order: [["createdAt", "DESC"]],
+        })
+        
+        const total_count = await Booking.count({
+            where: whereClause,
+            include: [
+                {
+                    model: HotelBooking,
+                    as: "hotelBooking",
+                    where: value.search ? {
+                        hb_hotel_name: { [Op.like]: `%${value.search}%` },
+                    } : undefined,
+                    required: true
+                },
+                {
+                    model: User,
+                    as: "users",
+                    attributes: [],
+                    where: {
+                        user_role: "admin" // Same filter for accurate count
+                    },
+                    required: true
+                }
+            ],
+            distinct: true
+        });
+        
+        return res.status(200).json({
+            status: true,
+            message: "Hotel bookings fetched successfully",
+            data: {
+                list: bookings,
+                total_count,
+            },
+        })
+        
+    } catch (error) {
+        console.error("Error in getHotelBookingListForAdmin:", error);
+        next(error);
     }
 }
 
@@ -321,6 +435,7 @@ const getHotelBookingDetails = async (req, res, next) => {
             "user_lname",
             "user_email",
             "user_company_name",
+            "user_role"
           ],
         },
       ],
@@ -488,7 +603,7 @@ const providerBookingConfirmation = async(req,res,next) => {
 }
 
 
-const updateHotelBookingetails = async(req, res,next) => {
+const updateHotelBookingDetails = async(req, res,next) => {
   const t= await sequelize.transaction();
 
   try {
@@ -774,6 +889,8 @@ if (!hotelBooking) {
 }
 
 
+
+
 const cancelBooking = async (req, res, next) => {
   try {
     const schema = Joi.object({
@@ -909,10 +1026,557 @@ const cancelBooking = async (req, res, next) => {
   }
 };
 
+
+const getHotelDetails = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      id:Joi.number().required(),
+    });
+
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+
+    if (error) {
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: error.details.map((el) => el.message),
+      });
+    }
+
+    const hotel = await Hotel.findOne({
+      where:{
+        id:value.id,
+
+      },
+      include:[
+         {
+          model: HotelCity,
+          as: "hotelCity",
+          attributes: ["name"],
+        },
+        {
+          model: Locality,
+          as: "localities", // alias if defined in association
+          attributes: ["id"],
+          through: {
+            attributes: [], // exclude join table fields
+          },
+        },
+      ]
+    })
+
+    if (!hotel) {
+      return res.status(404).json({
+        status: false,
+        message: "Hotel not found",
+      });
+    }
+    // console.log("Hotel Data:",JSON.stringify(hotel));
+    return res.status(200).json({
+      status: true,
+      message: "Fetched Hotel details successfully",
+      data: hotel,
+    });
+
+  } catch (error) {
+    console.error("Error in get Hotel detail:", e);
+    next(e);
+  }
+}
+
+const getCityLocalities = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      city_id: Joi.number().required(),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+
+    if (error) {
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: error.details.map((el) => el.message),
+      });
+    }
+
+    const localities = await Locality.findAll({
+      where: { city_id: value.city_id },
+      attributes: ["id", "name"], // Return only required fields
+      order: [["name", "ASC"]],
+    });
+
+    return res.status(200).json({
+      status: true,
+      data: localities,
+    });
+  } catch (e) {
+    console.error("Error in getCityLocalities:", e);
+    next(e);
+  }
+};
+
+
+const addLocality = async (req, res) => {
+  try {
+    const schema = Joi.object({
+      name: Joi.string().required(),
+      city_id: Joi.number().required(),
+      lat: Joi.alternatives().try(Joi.number(), Joi.string().allow(null, "")).optional(),
+      lon: Joi.alternatives().try(Joi.number(), Joi.string().allow(null, "")).optional(),
+      status: Joi.boolean().default(true),
+      tags: Joi.array().items(Joi.string()).optional().allow(null),
+    });
+
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+      allowUnknown: false, // disallow unknown keys to avoid junk data
+    });
+
+    if (error) {
+      return res.status(422).json({
+        message: "Validation error",
+        details: error.details.map((err) => err.message),
+      });
+    }
+
+    const { name, city_id, lat, lon, status, tags } = value;
+
+    const newLocality = await Locality.create({
+      name,
+      city_id,
+      lat: lat === "" ? null : Number(lat),
+      lon: lon === "" ? null : Number(lon),
+      status,
+      tags: Array.isArray(tags) ? tags.filter(Boolean) : null, // remove undefineds
+    });
+
+    return res.status(200).json({ message: "Locality added successfully" });
+
+  } catch (error) {
+    console.error("Error in adding locality:", error);
+    return res.status(500).json({
+      message: "Internal server error",
+      error: error.message,
+    });
+  }
+};
+const getFilteredHotelCities = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      search: Joi.string().allow("", null),
+      limit: Joi.number().default(20),
+    });
+
+    const { error, value } = schema.validate(req.body, { abortEarly: false });
+
+    if (error) {
+      return res.status(422).json({
+        status: false,
+        message: "Validation error",
+        data: error.details.map((el) => el.message),
+      });
+    }
+
+    const whereClause = {};
+
+    if (value.search) {
+      const searchTerm = `%${value.search}%`;
+
+      whereClause.name = { [Op.like]: searchTerm };
+    }
+
+    const cities = await HotelCities.findAll({
+      where: whereClause,
+      attributes: ["id", "name"], // ✅ lightweight response
+      limit: value.limit,
+      order: [["name", "ASC"]],
+    });
+
+    return res.status(200).json({
+      status: true,
+      data: cities,
+    });
+  } catch (e) {
+    console.error("Error in getFilteredHotelCities:", e);
+    next(e);
+  }
+};
+
+const updateHotelBasicInfo = async (req, res) => {
+  try {
+    const schema = Joi.object({
+      id: Joi.number().required().messages({
+        "any.required": "Hotel ID is required",
+        "number.base": "Hotel ID must be a number",
+      }),
+      name: Joi.string().optional(),
+      rating: Joi.number().optional(),
+      property_type: Joi.string().optional(),
+      thumb_img: Joi.string().uri().optional(),
+      geolocation: Joi.object({
+        lt: Joi.alternatives().try(Joi.string(), Joi.number()).optional(),
+        ln: Joi.alternatives().try(Joi.string(), Joi.number()).optional(),
+      }).optional(),
+    });
+
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+      allowUnknown: true,
+    });
+
+    if (error) {
+      return res.status(422).json({
+        message: "Validation error",
+        details: error.details.map((err) => err.message),
+      });
+    }
+
+    const { id, name, rating, property_type, thumb_img, geolocation } = value;
+
+    const hotel = await Hotel.findByPk(id);
+    if (!hotel) {
+      return res.status(404).json({ message: "Hotel not found" });
+    }
+
+    await hotel.update({
+      name,
+      rating,
+      property_type,
+      geolocation,
+      thumb_img: thumb_img,
+    });
+
+    return res.status(200).json({
+      message: "Hotel basic info updated successfully",
+      data: hotel,
+    });
+  } catch (error) {
+    console.error("Error updating hotel basic info:", error);
+    return res.status(500).json({
+      message: "Internal server error",
+      error: error.message,
+    });
+  }
+};
+
+const updateHotelDescription = async (req, res) => {
+  try {
+    const schema = Joi.object({
+      id: Joi.number().required().messages({
+        "any.required": "Hotel ID is required",
+        "number.base": "Hotel ID must be a number"
+      }),
+
+      description: Joi.alternatives().try(
+        Joi.string(),
+        Joi.object()
+      ).optional(),
+
+    });
+
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+      allowUnknown: true,
+    });
+
+    if (error) {
+      return res.status(422).json({
+        message: "Validation error",
+        details: error.details.map((err) => err.message),
+      });
+    }
+
+    const {
+      id,
+
+      description,
+
+    } = req.body;
+
+    if (!id) {
+      return res.status(400).json({ message: "Hotel ID is required" });
+    }
+
+    const hotel = await Hotel.findByPk(id);
+    if (!hotel) {
+      return res.status(404).json({ message: "Hotel not found" });
+    }
+
+    // Update the hotel fields
+    await hotel.update({
+
+      description: typeof description === "object" ? JSON.stringify(description) : description,
+
+    });
+
+    return res.status(200).json({ message: "Hotel updated successfully", data: hotel });
+  } catch (error) {
+    console.error("Error updating hotel:", error);
+    return res.status(500).json({ message: "Internal server error", error });
+  }
+};
+
+const updateHotelFacilities = async (req, res) => {
+  try {
+    const schema = Joi.object({
+      id: Joi.number().required().messages({
+        "any.required": "Hotel ID is required",
+        "number.base": "Hotel ID must be a number"
+      }),
+
+      facilities: Joi.array().items(
+        Joi.object({ name: Joi.string().required() })
+      ).optional(),
+
+    });
+
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+      allowUnknown: true,
+    });
+
+    if (error) {
+      return res.status(422).json({
+        message: "Validation error",
+        details: error.details.map((err) => err.message),
+      });
+    }
+
+    const {
+      id,
+
+      facilities,
+
+    } = req.body;
+
+    if (!id) {
+      return res.status(400).json({ message: "Hotel ID is required" });
+    }
+
+    const hotel = await Hotel.findByPk(id);
+    if (!hotel) {
+      return res.status(404).json({ message: "Hotel not found" });
+    }
+
+    // Update the hotel fields
+    await hotel.update({
+
+      facilities,
+
+    });
+
+    return res.status(200).json({ message: "Hotel updated successfully", data: hotel });
+  } catch (error) {
+    console.error("Error updating hotel:", error);
+    return res.status(500).json({ message: "Internal server error", error });
+  }
+};
+
+const updateHotelMoreInfo = async (req, res) => {
+  try {
+    const schema = Joi.object({
+      id: Joi.number().required().messages({
+        "any.required": "Hotel ID is required",
+        "number.base": "Hotel ID must be a number"
+      }),
+
+      review_rating: Joi.number().optional(),
+      review_count: Joi.number().optional(),
+      featured: Joi.boolean().optional(),
+      trending: Joi.boolean().optional(),
+      popular: Joi.boolean().optional(),
+      tags: Joi.array().items(Joi.string()).optional(),
+      is_deleted: Joi.boolean().optional(),
+    });
+
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+      allowUnknown: true,
+    });
+
+    if (error) {
+      return res.status(422).json({
+        message: "Validation error",
+        details: error.details.map((err) => err.message),
+      });
+    }
+
+    const {
+      id,
+
+      review_rating,
+      review_count,
+      featured,
+      trending,
+      popular,
+      tags,
+      is_deleted
+    } = req.body;
+
+    if (!id) {
+      return res.status(400).json({ message: "Hotel ID is required" });
+    }
+
+    const hotel = await Hotel.findByPk(id);
+    if (!hotel) {
+      return res.status(404).json({ message: "Hotel not found" });
+    }
+
+    // Update the hotel fields
+    await hotel.update({
+
+      review_rating,
+      review_count,
+      featured,
+      trending,
+      popular,
+      tags,
+      is_deleted
+    });
+
+    return res.status(200).json({ message: "Hotel updated successfully", data: hotel });
+  } catch (error) {
+    console.error("Error updating hotel:", error);
+    return res.status(500).json({ message: "Internal server error", error });
+  }
+};
+
+const updateHotelPrice = async (req, res) => {
+  try {
+    const schema = Joi.object({
+      id: Joi.number().required().messages({
+        "any.required": "Hotel ID is required",
+        "number.base": "Hotel ID must be a number",
+      }),
+      price: Joi.number().optional(),
+      currency: Joi.string().optional(),
+      provider: Joi.string().optional(),
+      nights: Joi.number().optional().default(1),
+    });
+
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+      allowUnknown: true,
+    });
+
+    if (error) {
+      return res.status(422).json({
+        message: "Validation error",
+        details: error.details.map((err) => err.message),
+      });
+    }
+    console.log("Value:", value);
+    const { id, price, currency, provider, nights } = value;
+
+    const hotel = await Hotel.findByPk(id);
+    if (!hotel) {
+      return res.status(404).json({ message: "Hotel not found" });
+    }
+
+    let currentPrices = hotel.last_fetched_price;
+    console.log("currentPrice:", currentPrices);
+    // If null or not an array, initialize
+    if (!Array.isArray(currentPrices)) {
+      currentPrices = [];
+    }
+
+    const newPriceObj = {
+      ...(price !== undefined && { price }),
+      ...(currency !== undefined && { currency }),
+      ...(provider !== undefined && { provider }),
+      ...(nights !== undefined && { nights }),
+    };
+
+    console.log("NewPriceObj:", newPriceObj);
+    if (currentPrices.length > 0) {
+      // Update first object
+      currentPrices[0] = {
+        ...currentPrices[0],
+        ...newPriceObj,
+      };
+    } else {
+      // Insert new object
+      currentPrices.push(newPriceObj);
+    }
+    console.log("currentPrice:", currentPrices);
+    hotel.set("last_fetched_price", currentPrices);
+    hotel.changed("last_fetched_price", true); // <-- important
+    await hotel.save();
+
+    console.log("Hotels:", hotel);
+    return res.status(200).json({
+      message: "Hotel price updated successfully",
+      data: hotel,
+    });
+  } catch (error) {
+    console.error("Error updating hotel:", error);
+    return res.status(500).json({ message: "Internal server error", error });
+  }
+};
+
+const updateHotelLocality = async (req, res) => {
+  try {
+    const schema = Joi.object({
+      id: Joi.number().required().messages({
+        "any.required": "Hotel ID is required",
+        "number.base": "Hotel ID must be a number",
+      }),
+      localities: Joi.array()
+        .items(Joi.number())
+        .optional()
+    });
+
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+      allowUnknown: true,
+    });
+
+    if (error) {
+      return res.status(422).json({
+        message: "Validation error",
+        details: error.details.map((err) => err.message),
+      });
+    }
+
+    const { id, localities = [] } = value;
+    console.log("Value:",value);
+    const hotel = await Hotel.findByPk(id);
+    if (!hotel) {
+      return res.status(404).json({ message: "Hotel not found" });
+    }
+
+    
+    // Use Sequelize to sync many-to-many relation
+    await hotel.setLocalities(localities);
+
+    return res.status(200).json({
+      message: "Hotel localities updated successfully",
+    });
+
+  } catch (error) {
+    console.error("Error updating hotel Locality:", error);
+    return res.status(500).json({ message: "Internal server error", error });
+  }
+};
+
 module.exports = {
     getHotelBookingList,
     getHotelCityList,
     getHotelList,
     getHotelBookingDetails,
-    providerBookingConfirmation
+    providerBookingConfirmation,
+    getHotelDetails,
+    getCityLocalities,
+    addLocality,
+    getFilteredHotelCities,
+    updateHotelBasicInfo,
+    updateHotelDescription,
+    updateHotelFacilities,
+    updateHotelMoreInfo,
+    updateHotelPrice,
+    updateHotelLocality,
+    updateHotelBookingDetails,
+    getHotelBookingListForAdmin
 }

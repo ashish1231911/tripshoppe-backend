@@ -2820,19 +2820,19 @@ const makePayment = async (req, res, next) => {
               );
 
               // Update hotel booking with provider details within transaction
-              await HotelBooking.update(
-                {
-                  hb_provider_booking_details: provider_booking_res,
-                  hb_status: "Confirmed",
-                  hb_supplier_status: "Hold",
-                },
-                {
-                  where: { hb_id: hotelBooking.hb_id },
-                  transaction: t,
-                }
-              );
+              // await HotelBooking.update(
+              //   {
+              //     hb_provider_booking_details: provider_booking_res,
+              //     hb_status: "Confirmed",
+              //     hb_supplier_status: "Hold",
+              //   },
+              //   {
+              //     where: { hb_id: hotelBooking.hb_id },
+              //     transaction: t,
+              //   }
+              // );
 
-              bookingType = "CONFIRMED";
+              // bookingType = "CONFIRMED";
             } else {
               console.warn("Tripjack booking creation returned null/undefined");
             }

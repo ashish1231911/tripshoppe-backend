@@ -186,6 +186,7 @@ const EsimBooking = require("../../models/EsimBooking");
                         "user_fname",
                         "user_lname",
                         "user_email",
+                        
 
                     ],
                     required:true,
@@ -226,31 +227,284 @@ const EsimBooking = require("../../models/EsimBooking");
         next(error);
     }
  };
+const getAllBookingsWithEmployees = async (req, res, next) => {
+    try {
+        const schema = Joi.object({
+            page: Joi.number().required(),
+            limit: Joi.number().required(),
+            search: Joi.string().allow(null, ""),
+            period: Joi.string(),
+            startDate: Joi.string().optional(),
+            endDate: Joi.string().optional(),
+            createdDate: Joi.string().optional(),
+            status: Joi.alternatives().try(
+                Joi.number(),
+                Joi.array().items(Joi.number())
+            ),
+            payment_status: Joi.number().optional(),
+            booking_type: Joi.string().optional(),
+            city: Joi.number().optional(),
+            agent: Joi.number().optional(),
+            negative: Joi.boolean().optional(),
+        });
+
+        const { error, value } = schema.validate(req.body, { abortEarly: false });
+
+        if (error) {
+            var errors = [];
+            errors = error.details.map((el) => el.message);
+            return res.status(422).json({
+                status: false,
+                message: "validation error",
+                data: errors,
+            });
+        }
+
+        // REMOVED the incorrect user_role from here
+        var whereClause = {
+            bo_type: {
+                [Op.not]: "hotel"
+            }
+        };
+
+        if (value.negative === true) {
+            whereClause = {
+                ...whereClause,
+                bo_converted_assign_fare: {
+                    [Op.gt]: col("bo_fare")
+                },
+            }
+        }
+
+        if (value.search) {
+            whereClause = {
+                ...whereClause,
+                [Op.or]: [
+                    {
+                        bo_booking_id: {
+                            [Op.like]: `%${value.search}%`,
+                        }
+                    },
+                    {
+                        bo_partner_ref_id: {
+                            [Op.like]: `%${value.search}%`,
+                        }
+                    }
+                ]
+            }
+        }
+
+        if (value.period) {
+            if (value.period === "today") {
+                whereClause = {
+                    ...whereClause,
+                    bo_booking_date: moment().format("YYYY-MM-DD"),
+                };
+                console.log("Date", moment().format("YYYY-MM-DD"));
+            }
+            else if (value.period === "tommorrow") {
+                whereClause = {
+                    ...whereClause,
+                    bo_booking_date: moment().add(1, "days").format("YYYY-MM-DD"),
+                };
+                console.log("Date", moment().add(1, "days").format("DD-MM-YYYY"));
+            }
+        }
+
+        if (value.status !== undefined) {
+            if (Array.isArray(value.status) && value.status.length) {
+                whereClause = {
+                    ...whereClause,
+                    bo_status: {
+                        [Op.in]: value.status
+                    }
+                }
+            } else if (!Array.isArray(value.status)) {
+                whereClause = {
+                    ...whereClause,
+                    bo_status: value.status
+                }
+            }
+        }
+
+        if (value.booking_type) {
+            whereClause = {
+                ...whereClause,
+                bo_type: value.booking_type
+            }
+        }
+
+        if (value.payment_status >= 0) {
+            whereClause = {
+                ...whereClause,
+                bo_payment_status: value.payment_status
+            }
+        }
+
+        if (value.city) {
+            whereClause = {
+                ...whereClause,
+                bo_city: value.city
+            }
+        }
+
+        if (value.agent) {
+            whereClause = {
+                ...whereClause,
+                bo_user_id: value.agent
+            };
+        }
+
+        if (value.startDate && value.endDate) {
+            whereClause = {
+                ...whereClause,
+                bo_booking_date: {
+                    [Op.between]: [value.startDate, value.endDate]
+                }
+            };
+        }
+
+        if (value.createdDate) {
+            whereClause = {
+                ...whereClause,
+                createdAt: {
+                    [Op.between]: [
+                        moment(value.createdDate).startOf('day').toDate(),
+                        moment(value.createdDate).endOf('day').toDate(),
+                    ],
+                }
+            }
+        }
+
+        const [bookings, total_count] = await Promise.all([
+            Booking.findAll({
+                where: whereClause,
+                limit: value.limit,
+                offset: value.limit * (value.page - 1),
+                include: [
+                    {
+                        model: Users,
+                        as: "users",
+                        attributes: [
+                            "user_id",
+                            "user_fname",
+                            "user_lname",
+                            "user_email",
+                            "user_role"
+                        ],
+                        where: {
+                            user_role: "employee" // ADDED HERE - Filter for employees only
+                        },
+                        required: true, // This ensures only bookings with employee users are returned
+                    }
+                    // {
+                    //     model: City,
+                    //     as: "city",
+                    //     attributes:[
+                    //         ["ci_id","id"],
+                    //         ["ci_name", "name"],
+                    //         "timezoneOffset"
+                    //     ]
+                    // }
+                ],
+                order: [["bo_booking_date", "DESC"], ["bo_booking_time", "ASC"]],
+            }),
+            Booking.count({
+                where: whereClause,
+                include: [
+                    {
+                        model: Users,
+                        as: "users",
+                        attributes: [], // Empty array for count - we don't need the actual data
+                        where: {
+                            user_role: "employee" // ADDED HERE - Same filter for accurate count
+                        },
+                        required: true,
+                    }
+                ],
+                distinct: true, // IMPORTANT - ensures accurate count with includes
+            }),
+        ]);
+
+        return res.status(200).json({
+            status: true,
+            message: "Bookings with agent details retrieved successfully!",
+            data: {
+                list: bookings,
+                total_count: total_count
+            }
+        })
+
+    } catch (error) {
+        next(error);
+    }
+};
 
 
 const getAgentsList = async (req, res, next) => {
   try {
     var list = await Users.findAll({
-      attributes:[
+      where: {
+       user_parent_agent_id: null,
+       user_role: "admin"
+      },
+      attributes: [
         "user_id",
         "user_fname",
         "user_lname",
         "user_company_name",
-        "user_legal_city_name"
+        "user_legal_city_name",
+        "user_parent_agent_id"
+      ],
+      order: [
+        ['user_fname', 'ASC'],
+        ['user_lname', 'ASC']
       ]
     });
-
     return res.status(200).json({
-      status:true,
-      message:"list fetched",
-      data:list
+      status: true,
+      message: "Parent agents list fetched",
+      data: list
     })
-
   } catch (error) {
     next(error)
   }
 }
- 
+
+
+const getEmployeesList = async (req, res, next ) => {
+  try {
+
+    var list = await Users.findAll({
+      where:{
+         user_role: "employee"
+      },
+ attributes: [
+        "user_id",
+        "user_fname",
+        "user_lname",
+        "user_email",
+        "user_company_name",
+        "user_legal_city_name",
+        "user_parent_agent_id"
+      ],
+order: [
+        ['user_fname', 'ASC'],
+        ['user_lname', 'ASC']
+      ]
+    });
+
+    return res.status(200).json({
+      status: true,
+      message: "Employees list fetched",
+      data: list
+    })
+    
+  } catch (error) {
+    next(error)
+  }
+};
+
 
  const dashboardStats = async (req, res, next) => {
     try {
@@ -817,7 +1071,7 @@ const getBookingDetails = async (req, res, next) => {
         },
         include: [
           {
-            attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
+            attributes: ["user_id", "user_fname", "user_lname", "user_company_name","user_role"],
             model: User,
             as: "users",
             // include: [
@@ -843,7 +1097,7 @@ const getBookingDetails = async (req, res, next) => {
         },
         include: [
           {
-            attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
+            attributes: ["user_id", "user_fname", "user_lname", "user_company_name","user_role"],
             model:User,
             as: "users",
             // include: [
@@ -897,7 +1151,7 @@ const getBookingDetails = async (req, res, next) => {
         },
         include: [
           {
-            attributes: ["user_id", "user_fname", "user_lname", "user_company_name"],
+            attributes: ["user_id", "user_fname", "user_lname", "user_company_name","user_role"],
             model: User,
             as: "users",
             // include: [
@@ -2497,5 +2751,7 @@ module.exports = {
   getCustomBookingDetails,
   assignEsimBooking,
   updateTransferAmendmentRequest,
-  getAgentsList
+  getAgentsList,
+  getAllBookingsWithEmployees,
+  getEmployeesList
 };

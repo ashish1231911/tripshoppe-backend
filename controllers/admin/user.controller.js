@@ -25,16 +25,21 @@ const SERVICE_TYPES = [
 ]
 
 exports.agentDetails = async (req, res, next) => {
-    try {
-        const schema = Joi.object({
-            page:Joi.number().required(),
-            limit:Joi.number().required(),
-            search:Joi.string().allow("",null),
-              status: Joi.string().valid("pending", "requested", "blocked", "active").allow("", null),
-              user_id:Joi.number().allow("",null)
-        });
+  try {
+    const schema = Joi.object({
+      page: Joi.number().required(),
+      limit: Joi.number().required(),
+      search: Joi.string().allow("", null),
+      status: Joi.string()
+        .valid("pending", "requested", "blocked", "active")
+        .allow("", null),
+      user_id: Joi.number().allow("", null),
+    });
 
-        const { error, value } = schema.validate(req.body, { abortEarly: false });
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+    });
+
     if (error) {
       const errors = error.details.map((el) => el.message);
       return res.status(422).json({
@@ -44,111 +49,308 @@ exports.agentDetails = async (req, res, next) => {
       });
     }
 
+    /* ===============================
+       ADMIN ACCESS CHECK
+    ================================ */
+    if (req.user.user_role !== "admin") {
+      return res.status(403).json({
+        status: false,
+        message: "Access denied. Only admin can view this list.",
+      });
+    }
 
+    /* ===============================
+       WHERE CONDITION
+    ================================ */
     let whereClause = {
-      user_role:"employee"
-
+      user_role: "admin",
     };
 
-    if(value.search) {
-        whereClause ={
-            [Op.or]:[
-                {
-                    user_fname:{
-                    [Op.like]: `%${value.search}%`,
-                    }
-                },
-                {
-                    user_lname:{
-                        [Op.like]: `%${value.search}%`,
-                    }
-                },
-                {
-                    user_email:{
-                        [Op.like]: `%${value.search}%`,  
-                    }
-                },
-                {
-                    user_company_name:{
-                        [Op.like]: `%${value.search}%`,
-                    }
-                },
-                {
-                    createdAt: {
+    /* ===============================
+       SEARCH FILTER
+    ================================ */
+    if (value.search) {
+      whereClause = {
+        ...whereClause,
+        [Op.or]: [
+          {
+            user_fname: {
               [Op.like]: `%${value.search}%`,
             },
-                }
-            ]
-        }
+          },
+          {
+            user_lname: {
+              [Op.like]: `%${value.search}%`,
+            },
+          },
+          {
+            user_email: {
+              [Op.like]: `%${value.search}%`,
+            },
+          },
+          {
+            user_company_name: {
+              [Op.like]: `%${value.search}%`,
+            },
+          },
+          {
+            createdAt: {
+              [Op.like]: `%${value.search}%`,
+            },
+          },
+        ],
+      };
     }
 
     if(value.city){
-        whereClause ={
-            ...whereClause,
-            user_legal_city_name:{
-                [Op.like]: `%${value.city}%`,
+      whereClause = {
+        ...whereClause,
+        user_legal_city_name :{
+             [Op.like]: `%${value.city}%`,
+        },
+        user_city_name:{
+          [Op.like]: `%${value.city}%`,
+        }
+      }
+    }
+
+    /* ===============================
+       STATUS FILTER
+    ================================ */
+    if (value.status) {
+      whereClause = {
+        ...whereClause,
+        user_account_status: value.status,
+      };
+    }
+
+    /* ===============================
+       PARENT USER FILTER
+    ================================ */
+    if (value.user_id) {
+      whereClause = {
+        ...whereClause,
+        user_parent_agent_id: value.user_id,
+      };
+    }
+
+    /* ===============================
+       DB QUERY
+    ================================ */
+  const { count, rows } = await User.findAndCountAll({
+  where: whereClause,
+
+  distinct: true,        // ⭐ FIX duplicate users
+  col: "user_id",        // ⭐ count unique users
+  subQuery: false,       // ⭐ FIX pagination + JOIN issue
+
+  attributes: [
+    "user_id",
+    "user_fname",
+    "user_lname",
+    "user_company_name",
+    "user_legal_city_name",
+    "user_city_name",
+    "user_email",
+    "user_account_status",
+    ["created_at", "createdAt"],
+  ],
+  include: [
+    {
+      model: Wallet,
+      as: "wallet",
+      required: false,
+      attributes: ["wa_amount_balance", "wa_currency"],
+    },
+  ],
+  limit: value.limit,
+  offset: value.limit * (value.page - 1),
+  order: [["user_id", "DESC"]],
+});
+
+
+    /* ===============================
+       RESPONSE
+    ================================ */
+    return res.status(200).json({
+      status: true,
+      message: "Agents fetched successfully!",
+      data: {
+        list: rows,
+        total: count,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+
+exports.adminEmployee = async (req, res, next) => {
+  try {
+    const schema = Joi.object({
+      page: Joi.number().required(),
+      limit: Joi.number().required(),
+      search: Joi.string().allow("", null),
+      status: Joi.string()
+        .valid("pending", "requested", "blocked", "active")
+        .allow("", null),
+      user_id: Joi.number().allow("", null),
+    });
+
+    const { error, value } = schema.validate(req.body, {
+      abortEarly: false,
+    });
+
+    if (error) {
+      const errors = error.details.map((el) => el.message);
+      return res.status(422).json({
+        status: false,
+        message: "validation error",
+        data: errors,
+      });
+    }
+
+    /* ===============================
+       ACCESS CHECK
+    ================================ */
+    const loggedInUserId = req.user.id;
+    const loggedInUserRole = req.user.user_role;
+
+    /* ===============================
+       WHERE CONDITION
+    ================================ */
+    let whereClause = {
+      user_role: "employee",
+    };
+
+    /* ===============================
+       ROLE-BASED FILTER
+    ================================ */
+    // 🔹 If NOT admin → restrict to own employees only
+    if (loggedInUserRole !== "admin") {
+      whereClause.user_parent_agent_id = loggedInUserId;
+    }
+    // 🔹 If admin → can see all employees (no parent restriction)
+
+    /* ===============================
+       SEARCH FILTER
+    ================================ */
+    if (value.search) {
+      whereClause = {
+        ...whereClause,
+        [Op.or]: [
+          {
+            user_fname: {
+              [Op.like]: `%${value.search}%`,
             },
-            user_city_name:{
-               [Op.like]: `%${value.city}%`,
-            }
-        }
-    }
-
-    if(value.status){
-        whereClause={
-            ...whereClause,
-            user_account_status:{
-                  [Op.like]: `%${value.status}%`,
-            }
-        }
-    }
-
-    if(value.user_id){
-        whereClause = {
-            ...whereClause,
-            user_parent_agent_id:value.user_id
-        }
-    }
-
-
-    const {count, rows} = await User.findAndCountAll({
-        where:whereClause,
-        attributes:[
-            "user_id",
-            "user_fname",
-            "user_lname",
-           "user_company_name",
-         "user_legal_city_name",
-         "user_email",
-         "user_account_status",
-        ['created_at', 'createdAt']
+          },
+          {
+            user_lname: {
+              [Op.like]: `%${value.search}%`,
+            },
+          },
+          {
+            user_email: {
+              [Op.like]: `%${value.search}%`,
+            },
+          },
+          {
+            user_company_name: {
+              [Op.like]: `%${value.search}%`,
+            },
+          },
+          {
+            createdAt: {
+              [Op.like]: `%${value.search}%`,
+            },
+          },
         ],
-        include:[{
-            model:Wallet,
-            as:"wallet",
-          attributes: ["wa_amount_balance","wa_currency"],
-        }],
-        limit:value.limit,
-         offset: value.limit * (value.page - 1),
+      };
+    }
+
+
+      if(value.city){
+      whereClause = {
+        ...whereClause,
+        user_legal_city_name :{
+             [Op.like]: `%${value.city}%`,
+        },
+        user_city_name:{
+          [Op.like]: `%${value.city}%`,
+        }
+      }
+    }
+
+    /* ===============================
+       STATUS FILTER
+    ================================ */
+    if (value.status) {
+      whereClause = {
+        ...whereClause,
+        user_account_status: value.status,
+      };
+    }
+
+    /* ===============================
+       PARENT USER FILTER (optional override)
+    ================================ */
+    if (value.user_id) {
+      whereClause = {
+        ...whereClause,
+        user_parent_agent_id: value.user_id,
+      };
+    }
+
+    /* ===============================
+       DB QUERY
+    ================================ */
+    const { count, rows } = await User.findAndCountAll({
+      where: whereClause,
+      distinct: true,        // ⭐ FIX duplicate users
+      col: "user_id",        // ⭐ count unique users
+      subQuery: false,       // ⭐ FIX pagination + JOIN issue
+      attributes: [
+        "user_id",
+        "user_fname",
+        "user_lname",
+        "user_company_name",
+        "user_legal_city_name",
+        "user_city_name",
+        "user_email",
+        "user_account_status",
+        "user_parent_agent_id",
+        ["created_at", "createdAt"],
+      ],
+      include: [
+        {
+          model: Wallet,
+          as: "wallet",
+          required: false,
+          attributes: ["wa_amount_balance", "wa_currency"],
+        },
+      ],
+      limit: value.limit,
+      offset: value.limit * (value.page - 1),
       order: [["user_id", "DESC"]],
     });
 
-    console.log("Agent List", rows);
+    /* ===============================
+       RESPONSE
+    ================================ */
+    return res.status(200).json({
+      status: true,
+      message: "Employees fetched successfully!",
+      data: {
+        list: rows,
+        total: count,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
-    res.status(200).json({
-        status:true,
-        message:"Agents fetched sucessfully!",
-        data:{
-            list:rows,
-            total:count
-        }
-    })
-
-
-    } catch (error) {
-        next(error)
-    }
-}
 
 
 exports.getAgentDetailById = async(req, res,next) => {
@@ -169,6 +371,8 @@ exports.getAgentDetailById = async(req, res,next) => {
         message: "Agent not found",
       });
         }
+
+
 
         res.status(200).json({
             status:true,
@@ -224,6 +428,9 @@ exports.getAgentDocuments = async (req, res, next) => {
         next(error)
     }
 }
+
+
+
 
 
 // fetch agent details by ID

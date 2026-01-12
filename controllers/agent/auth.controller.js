@@ -131,7 +131,7 @@ const login = async (req, res) => {
 
 const register = async (req, res) => {
     try {
-        // Enhanced validation schema with better rules
+    
         const schema = Joi.object({
             name: Joi.string().trim().min(2).max(100).required(),
             email: Joi.string().email().trim().lowercase().required(),

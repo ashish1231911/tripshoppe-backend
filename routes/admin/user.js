@@ -19,4 +19,9 @@ router.post("/update-password", agentController.updatePassword);
 // router.get("/api-details/:id", agentController.getAgentApiDetails);
 // router.post("/update-agent-api-key-details", agentController.updateAgentApiKeyDetails);
 
+router.post("/admin-employee", agentController.adminEmployee);
+
+
+
+
 module.exports = router;

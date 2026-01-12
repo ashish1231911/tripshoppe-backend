@@ -9,6 +9,7 @@ router.post("/all-bookings-with-agents",bookingController.getAllBookingsWithAgen
 router.get("/dashboard-stats", bookingController.dashboardStats);
 // router.post("/export-bookings", bookingController.ExportBookingList);
 router.get("/agents-list", bookingController.getAgentsList);
+router.get("/employees-list", bookingController.getEmployeesList);
 // router.post("/save-booking-note-details",multer().fields([{ name: "images", maxCount: 10 }]), bookingController.saveBookingNote);
 // router.post("/get-booking-notes-list", bookingController.getBookingNotesList);
 // router.get("/vehicle-list", bookingController.getVehicleList);
@@ -18,6 +19,7 @@ router.get("/agents-list", bookingController.getAgentsList);
 // router.get("/rental-cities", bookingController.getCities);
 // router.post("/create-booking", bookingController.createBooking);
 router.post("/get-booking-details", bookingController.getBookingDetails);
+router.post("/all-bookings-with-employees",bookingController.getAllBookingsWithEmployees )
 // router.post("/update-booking-details", bookingController.updateBooking);
 // router.get("/get-active-operator-list",bookingController.getActiveOperatorList);
 // router.post("/agent-bookings", bookingController.getBookingsByAgentId); 
