@@ -230,6 +230,8 @@ const getQuote = async (req, res, next) => {
         message: "Unable to fetch route",
       });
     }
+
+    const journeyType = data.routeDetails?.journey_type === "rental" ? "rental" : "transfer";
     
     // Check if data.quote is an array or single object
     const quotes = Array.isArray(data.quote) ? data.quote : [data.quote];
@@ -239,7 +241,7 @@ const getQuote = async (req, res, next) => {
       const fare = quotes[i].fare;
       const response_data = await commissionService.calculateCommission(
         agent_data.user_id, 
-        "transfer", 
+        journeyType, 
         fare
       );
       
@@ -334,6 +336,9 @@ const getQuotesById = async (req, res, next) => {
         message: "Unable to fetch route",
       });
     }
+
+        // Get journey type from selectedRoute
+    const journeyType = data.selectedRoute?.journey_type === "rental" ? "rental" : "transfer";
     
     // Apply commission to all quotes
     for (let i = 0; i < data.quotes.length; i++) {
@@ -342,7 +347,7 @@ const getQuotesById = async (req, res, next) => {
       
       const response_data = await commissionService.calculateCommission(
         agent_data.user_id, 
-        "transfer", 
+        journeyType, 
         fare
       );
       
