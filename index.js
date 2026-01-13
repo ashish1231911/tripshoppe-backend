@@ -28,7 +28,7 @@ const app = express();
 
 
 const allowedOrigins = process.env.NODE_ENV === 'production'
-  ? ['https://www.operose.net.in']
+  ? ['https://www.operose.net.in','https://tripshoppe-admin.vercel.app']
   : ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:3003'];
 
 app.use(cors({
